@@ -1,9 +1,9 @@
 <!-- HEADER_START -->
 # <img src="../../assets/icons/com.cricbuzz.android.png" width="36" height="36" align="top" alt=""> Cricbuzz
 
-![version](https://img.shields.io/badge/version-16.12.00-2563eb?style=for-the-badge&labelColor=0d1117) ![patches](https://img.shields.io/badge/patches-2-14b8a6?style=for-the-badge&labelColor=0d1117) ![file](https://img.shields.io/badge/file-APK-0ea5e9?style=for-the-badge&labelColor=0d1117) ![menu](https://img.shields.io/badge/menu-Settings-6e7681?style=for-the-badge&labelColor=0d1117)
+![version](https://img.shields.io/badge/version-16.12.00-2563eb?style=for-the-badge&labelColor=0d1117) ![patches](https://img.shields.io/badge/patches-1-14b8a6?style=for-the-badge&labelColor=0d1117) ![file](https://img.shields.io/badge/file-APK-0ea5e9?style=for-the-badge&labelColor=0d1117) ![menu](https://img.shields.io/badge/menu-More%20tab-6e7681?style=for-the-badge&labelColor=0d1117)
 
-[← All apps](../../README.md#apps)&nbsp;&nbsp;•&nbsp;&nbsp;`com.cricbuzz.android`&nbsp;&nbsp;•&nbsp;&nbsp;[Latest release](https://github.com/lokesh-sparrow/loki-patches/releases/latest)
+[← All apps](../../README.md#apps)&nbsp;&nbsp;•&nbsp;&nbsp;`com.cricbuzz.android`&nbsp;&nbsp;•&nbsp;&nbsp;[v3.9.0](https://github.com/lokesh-sparrow/loki-patches/releases/tag/v3.9.0)
 
 **🎯 Supported versions:** `16.12.00`
 <!-- HEADER_END -->
@@ -42,6 +42,5 @@ Only ad placements are removed. Everything else is Cricbuzz's own code, untouche
 <!-- PATCHES_START -->
 | 💊&nbsp;Patch | 📜&nbsp;Description | ⚙️&nbsp;Options |
 |---|---|---|
-| **Hide ads (Cricbuzz)** | Empties the ad cache, so no banner, interstitial, native or splash ad is requested. |  |
-| **Loki Patches menu (Cricbuzz)** | Adds the Loki Patches entry to Settings. |  |
+| **Hide ads (Cricbuzz)** | Empties the ad cache, so no banner, interstitial, native or splash ad is requested, and hides Home's Go Premium button. |  |
 <!-- PATCHES_END -->
