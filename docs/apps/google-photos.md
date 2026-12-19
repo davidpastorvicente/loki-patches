@@ -28,6 +28,12 @@
 - **Background backup on Samsung:** set the patched Photos to *Unrestricted* battery use and keep it out of *Sleeping apps*, or backup may wait until you open the app.
 - **The camera's thumbnail opens only the original Photos.** Pixel Camera sends the last shot to the app named `com.google.android.apps.photos` and nothing else; if that app is disabled it shows *Photos disabled*. Keep the original Photos enabled (its backup off) so the thumbnail works, or open the patched Photos yourself - your photos are saved either way.
 
+## Moving charged items to free storage
+
+In **Storage audit**, you can filter charged items by favourite status or album, and export the filtered list with **Export CSV**. **Album diagnostics** reports unresolved memberships and sharing-only collections from the local library cache.
+
+Before moving an original to Trash, Loki verifies that the uploaded copy is free, that the capture time matches to the second, and that photo or video resolution has not decreased. It also checks favourites and album membership. Restoring those memberships and favourites is supported on Photos `8.4.0.1038368332`; if Loki cannot preserve or verify them, it keeps the original. Descriptions and people tags are not copied. The resolution check does not compare compression or image detail at the same dimensions.
+
 ## Questions
 
 **Do I need MicroG-RE?**

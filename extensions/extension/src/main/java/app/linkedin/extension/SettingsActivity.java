@@ -1796,6 +1796,15 @@ public class SettingsActivity extends Activity {
         return row;
     }
 
+    private LinearLayout photosPickerButtons(TextView... buttons) {
+        LinearLayout row = photosButtons(buttons);
+        for (TextView button : buttons) {
+            button.setMinHeight(dp(48));
+            button.getLayoutParams().height = ViewGroup.LayoutParams.MATCH_PARENT;
+        }
+        return row;
+    }
+
     private View photosItem(app.loki.extension.PhotosLibrary.Item item, String detail, String right) {
         LinearLayout row = stripPlain(0, 9, 0, 9);
         ImageView thumb = new ImageView(this);
@@ -2083,22 +2092,55 @@ public class SettingsActivity extends Activity {
     private int pickWhere;   // 0 all, 1 on this phone, 2 only in Google Photos
     private int pickSort;    // 0 largest, 1 newest, 2 oldest
     private String pickQuery = "";
+    private boolean pickFavorites;
+    private boolean pickInAlbum;
+    private String pickAlbum;
+    private boolean exportingPhotosCsv;
+
+    private void exportPhotosCsv(List<app.loki.extension.PhotosLibrary.Item> items) {
+        if (exportingPhotosCsv) return;
+        exportingPhotosCsv = true;
+        toast("Exporting CSV");
+        new Thread(() -> {
+            String saved = app.loki.extension.PhotosCsv.save(this, items);
+            runOnUiThread(() -> {
+                exportingPhotosCsv = false;
+                toast(saved == null ? "Couldn't export CSV" : f("CSV saved to %1$s", saved));
+            });
+        }, "loki-photos-csv").start();
+    }
 
     private void drawPick() {
         app.loki.extension.PhotosLibrary.Audit a = auditData;
         if (photosWaiting(a)) return;
         List<app.loki.extension.PhotosLibrary.Item> all = new ArrayList<>();
+        Map<String, String> albums = new java.util.TreeMap<>();
         int here = 0;
+        int favorites = 0;
+        int inAlbums = 0;
+        int unresolvedAlbums = 0;
         for (app.loki.extension.PhotosLibrary.Item item : a.largest) {
             if (item.dedupKey == null || (item.uri == null && item.mediaKey == null)) continue;
             all.add(item);
             if (item.uri != null) here++;
+            if (item.metadata != null) {
+                if (item.metadata.favorite) favorites++;
+                if (item.metadata.hasAlbums()) inAlbums++;
+                if (item.metadata.albumsIncomplete()) unresolvedAlbums++;
+                for (app.loki.extension.PhotosCarry.Album album : item.metadata.albums()) {
+                    albums.put(album.key, album.name);
+                }
+            }
         }
+        if (pickAlbum != null && !albums.containsKey(pickAlbum)) pickAlbum = null;
         String q = pickQuery.trim().toLowerCase(Locale.ROOT);
         List<app.loki.extension.PhotosLibrary.Item> items = new ArrayList<>();
         for (app.loki.extension.PhotosLibrary.Item item : all) {
             if (pickWhere == 1 && item.uri == null) continue;
             if (pickWhere == 2 && item.uri != null) continue;
+            if (pickFavorites && (item.metadata == null || !item.metadata.favorite)) continue;
+            if (pickInAlbum && (item.metadata == null || !item.metadata.hasAlbums())) continue;
+            if (pickAlbum != null && (item.metadata == null || !item.metadata.inAlbum(pickAlbum))) continue;
             if (!q.isEmpty() && (item.name == null || !item.name.toLowerCase(Locale.ROOT).contains(q))) continue;
             items.add(item);
         }
@@ -2131,7 +2173,7 @@ public class SettingsActivity extends Activity {
         List<app.loki.extension.PhotosLibrary.Item> shown = items;
         long total = bytes;
         boolean untick = allShownPicked;
-        top.addView(photosButtons(
+        top.addView(photosPickerButtons(
                 photosButton(untick ? "Untick shown" : "Tick " + items.size() + " shown", false, () -> {
                     for (app.loki.extension.PhotosLibrary.Item item : shown) {
                         if (untick) freePicked.remove(item.dedupKey);
@@ -2146,6 +2188,13 @@ public class SettingsActivity extends Activity {
                     }
                     confirmFreeMove(all, total);
                 })));
+        if (!all.isEmpty()) {
+            TextView export = photosButton("Export CSV", false, () -> exportPhotosCsv(items));
+            export.setEnabled(!items.isEmpty());
+            export.setAlpha(items.isEmpty() ? 0.5f : 1f);
+            top.addView(photosPickerButtons(export,
+                    photosButton("Album diagnostics", false, () -> exportAlbumDiagnostics(all))));
+        }
         content.addView(top);
 
         content.addView(photosChips(
@@ -2156,6 +2205,19 @@ public class SettingsActivity extends Activity {
                 photosChip("Largest", pickSort == 0, () -> { pickSort = 0; pickShown = 30; refresh(); }),
                 photosChip("Newest", pickSort == 1, () -> { pickSort = 1; pickShown = 30; refresh(); }),
                 photosChip("Oldest", pickSort == 2, () -> { pickSort = 2; pickShown = 30; refresh(); })));
+        content.addView(photosChips(
+                photosChip(tr("Favourites") + " " + favorites, pickFavorites,
+                        () -> { pickFavorites = !pickFavorites; pickShown = 30; refresh(); }),
+                photosChip(tr("In any album") + " " + inAlbums, pickInAlbum,
+                        () -> { pickInAlbum = !pickInAlbum; pickAlbum = null; pickShown = 30; refresh(); }),
+                photosChip(pickAlbum == null ? "Choose album" : tr("Album") + ": " + albums.get(pickAlbum),
+                        pickAlbum != null, () -> choosePickAlbum(albums))));
+        if (unresolvedAlbums > 0) {
+            TextView note = photosMuted(f("Album membership could not be verified for %1$s charged items.",
+                    String.valueOf(unresolvedAlbums)));
+            note.setPadding(dp(16), dp(4), dp(16), 0);
+            content.addView(note, wide());
+        }
 
         LinearLayout list = photosCard();
         if (items.isEmpty()) list.addView(photosMuted(q.isEmpty() ? "Nothing here." : "No name contains \"" + pickQuery.trim() + "\"."));
@@ -2168,7 +2230,16 @@ public class SettingsActivity extends Activity {
             box.setButtonTintList(ColorStateList.valueOf(accent));
             row.addView(box);
             String where = item.uri != null ? "On this phone \u00b7 " + item.folder : "Not on this phone \u00b7 in Google Photos";
-            row.addView(photosItem(item, where + " \u00b7 " + app.loki.extension.PhotosLibrary.day(item.time),
+            String details = where + " \u00b7 " + app.loki.extension.PhotosLibrary.day(item.time);
+            if (item.metadata == null) {
+                details += "\n" + tr("Favourites and albums unavailable");
+            } else {
+                if (item.metadata.favorite) details += "\n" + tr("Favourite");
+                List<String> names = new ArrayList<>();
+                for (app.loki.extension.PhotosCarry.Album album : item.metadata.albums()) names.add(album.name);
+                if (!names.isEmpty()) details += "\n" + tr("Albums") + ": " + android.text.TextUtils.join(", ", names);
+            }
+            row.addView(photosItem(item, details,
                     app.loki.extension.PhotosLibrary.size(item.bytes)), weightOne());
             View.OnClickListener toggle = v -> {
                 if (!freePicked.remove(item.dedupKey)) freePicked.add(item.dedupKey);
