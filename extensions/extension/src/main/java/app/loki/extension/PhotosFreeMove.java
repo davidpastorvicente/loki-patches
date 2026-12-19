@@ -28,6 +28,9 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Move to free storage: re-uploads charged photos and videos so they stop counting against Google storage.
@@ -54,6 +57,7 @@ public final class PhotosFreeMove {
     public static final int QUEUED = 0, COPIED = 1, INDEXED = 2, UPLOADING = 3, FREE = 4, DONE = 5, FAILED = 6;
     /** Maximum items in flight at once, to bound the number of copies on the phone. */
     static final int BATCH = 50;
+    private static final int COPY_WORKERS = 3;
 
     private static final String[] STEP = {"Waiting", "Copied", "Indexed by Photos", "Uploading", "Free copy confirmed",
             "Done", "Stopped"};
@@ -64,6 +68,7 @@ public final class PhotosFreeMove {
 
     /** The label for a job: a done move whose old phone file still waits says so. */
     public static String step(Job j) {
+        if (j.preparing && j.state == QUEUED) return "Copying";
         return j.state == DONE && j.local == 1 ? "Old phone file next" : step(j.state);
     }
 
@@ -106,6 +111,7 @@ public final class PhotosFreeMove {
         /** -1 if a favourite write may have started but its queue ID was not recorded. */
         long favoriteAction;
         long favoriteVersion = -1;
+        transient volatile boolean preparing;
         /** This pass: free copy re-checked, old Google copy goes to Trash in the batch call. */
         transient boolean readyToTrash;
         /** Time of the last metadata write or check that is still waiting for sync. */
@@ -327,6 +333,9 @@ public final class PhotosFreeMove {
 
     public static void stop() {
         stop = true;
+        synchronized (LOCK) {
+            LOCK.notifyAll();
+        }
     }
 
     public static void start(Context context) {
@@ -354,6 +363,9 @@ public final class PhotosFreeMove {
     // ---- worker -----------------------------------------------------------------------------------------------
 
     private static void loop(Context context) {
+        ExecutorService copies = Executors.newFixedThreadPool(COPY_WORKERS,
+                task -> new Thread(task, "loki-photos-copy"));
+        List<CopyResult> completed = new ArrayList<>(); // guarded by LOCK
         try {
             while (!stop) {
                 String why = unavailable(context);
@@ -362,17 +374,18 @@ public final class PhotosFreeMove {
                     return;
                 }
                 List<Job> active = new ArrayList<>();
-                Job next = null;
+                boolean pending = false;
                 boolean provenFree = false;
                 synchronized (LOCK) {
+                    recordCopies(context, completed);
                     for (Job j : jobs) {
                         if (j.state >= FREE && j.state != FAILED) provenFree = true;
-                        if (j.state == QUEUED && next == null) next = j;
+                        if (j.state == QUEUED) pending = true;
                         if (j.state > QUEUED && j.state < DONE) active.add(j);
                     }
                 }
                 boolean phoneFiles = finishPhoneFiles(context);
-                if (active.isEmpty() && next == null) {
+                if (active.isEmpty() && !pending) {
                     if (!phoneFiles) return;
                     sleep(30_000L);
                     continue;
@@ -382,11 +395,11 @@ public final class PhotosFreeMove {
                 if (deferred) {
                     active = java.util.Collections.singletonList(active.get(0));
                 }
-                boolean waiting = false;
+                boolean advanced = false;
                 for (Job j : active) {
                     if (stop) break;
                     j.readyToTrash = false;
-                    if (!advance(context, j)) waiting = true;
+                    if (advance(context, j)) advanced = true;
                     if (!halted.isEmpty()) {
                         synchronized (LOCK) {
                             save(context);
@@ -395,31 +408,123 @@ public final class PhotosFreeMove {
                     }
                 }
                 if (!stop) trashBatch(context, active);
-                int inFlight = 0;
-                boolean awaitingUpload = false;
-                for (Job j : active) {
-                    if (j.state < DONE) inFlight++;
-                    if (j.state == COPIED || j.state == INDEXED) awaitingUpload = true;
-                    if (j.state == FREE || j.state == DONE) provenFree = true;
-                }
-                // Hand the staged file to Photos before downloading another. Its upload and quota
-                // settle time can then overlap the next download without staging the whole queue.
-                boolean prepareNext = !stop && next != null && !awaitingUpload
-                        && (provenFree || !deferred) && inFlight < (provenFree ? BATCH : 1);
                 synchronized (LOCK) {
                     save(context);
+                    if (stop) break;
+                    queueCopies(context, copies, completed);
+                    if (!advanced && completed.isEmpty()) LOCK.wait(POLL);
                 }
-                if (prepareNext && !stop) {
-                    advance(context, next);
-                    synchronized (LOCK) {
-                        save(context);
-                    }
-                }
-                if (waiting && !prepareNext) sleep(POLL);
             }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
         } catch (Throwable error) {
             LokiLog.error(context, "photos free move", error);
+        } finally {
+            stop = true;
+            copies.shutdownNow();
+            // Don't let a restarted coordinator stage the same item while a copy is still unwinding.
+            boolean interrupted = Thread.interrupted();
+            while (!copies.isTerminated()) {
+                try {
+                    copies.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS);
+                } catch (InterruptedException error) {
+                    interrupted = true;
+                }
+            }
+            synchronized (LOCK) {
+                recordCopies(context, completed);
+                for (Job j : jobs) j.preparing = false;
+            }
+            if (interrupted) Thread.currentThread().interrupt();
         }
+    }
+
+    /** Called under LOCK. Download slots are independent of Photos' upload queue. */
+    private static void queueCopies(Context context, ExecutorService copies, List<CopyResult> completed) {
+        int preparing = 0;
+        int inFlight = 0;
+        boolean provenFree = false;
+        for (Job j : jobs) {
+            if (j.preparing) preparing++;
+            if (j.preparing || (j.state > QUEUED && j.state < DONE)) inFlight++;
+            if (j.state == FREE || j.state == DONE) provenFree = true;
+        }
+        int slots = Math.min(COPY_WORKERS - preparing, (provenFree ? BATCH : 1) - inFlight);
+        for (Job j : jobs) {
+            if (slots <= 0 || stop) break;
+            if (j.state != QUEUED || j.preparing) continue;
+            j.preparing = true;
+            copies.execute(() -> {
+                CopyResult result = prepareCopy(context, j);
+                synchronized (LOCK) {
+                    completed.add(result);
+                    LOCK.notifyAll();
+                }
+            });
+            slots--;
+        }
+    }
+
+    private static final class CopyResult {
+        final Job job;
+        final Job prepared;
+        final String failure;
+
+        CopyResult(Job job, Job prepared, String failure) {
+            this.job = job;
+            this.prepared = prepared;
+            this.failure = failure;
+        }
+    }
+
+    private static CopyResult prepareCopy(Context context, Job job) {
+        // The worker writes to a private job until its completed copy can be recorded atomically.
+        Job prepared = new Job();
+        prepared.account = job.account;
+        prepared.dedupKey = job.dedupKey;
+        prepared.name = job.name;
+        prepared.sourceUri = job.sourceUri;
+        prepared.fromCloud = job.fromCloud;
+        prepared.origPath = job.origPath;
+        prepared.origName = job.origName;
+        prepared.video = job.video;
+        prepared.mime = job.mime;
+        try {
+            checkCopyRunning();
+            PhotosCarry.checkOriginal(context, prepared.account, prepared.dedupKey);
+            copy(context, prepared);
+            return new CopyResult(job, prepared, null);
+        } catch (Throwable error) {
+            boolean cancelled = stop || Thread.currentThread().isInterrupted();
+            return new CopyResult(job, null, cancelled ? null : PhotosInternals.root(error));
+        }
+    }
+
+    /** Called under LOCK by the coordinator before processing uploads or exiting. */
+    private static void recordCopies(Context context, List<CopyResult> completed) {
+        if (completed.isEmpty()) return;
+        for (CopyResult result : completed) {
+            Job job = result.job;
+            Job prepared = result.prepared;
+            if (prepared != null) {
+                job.sourceUtc = prepared.sourceUtc;
+                job.sourceWidth = prepared.sourceWidth;
+                job.sourceHeight = prepared.sourceHeight;
+                job.photoResolutionChecked = prepared.photoResolutionChecked;
+                job.origPath = prepared.origPath;
+                job.origName = prepared.origName;
+                job.mime = prepared.mime;
+                job.copyUri = prepared.copyUri;
+                job.since = prepared.since;
+                job.note = "";
+                job.state = COPIED;
+            } else if (result.failure != null) {
+                fail(job, result.failure);
+            }
+            job.preparing = false;
+        }
+        completed.clear();
+        save(context);
     }
 
     private static void halt(Context context, String why) {
@@ -445,13 +550,6 @@ public final class PhotosFreeMove {
                 return true;
             }
             switch (j.state) {
-                case QUEUED:
-                    PhotosCarry.checkOriginal(context, j.account, j.dedupKey);
-                    copy(context, j);
-                    j.state = COPIED;
-                    j.since = System.currentTimeMillis();
-                    j.note = "";
-                    return true;
                 case COPIED: {
                     String key = indexedKey(context, j);
                     if (key == null) {
@@ -822,7 +920,7 @@ public final class PhotosFreeMove {
         }
         if (j.mime == null && !j.fromCloud) j.mime = resolver.getType(source);
         if (j.mime == null) j.mime = j.video ? "video/mp4" : "image/jpeg";
-        File stage = new File(context.getCacheDir(), "loki-free-" + Math.abs(j.dedupKey.hashCode()));
+        File stage = File.createTempFile("loki-free-", ".tmp", context.getCacheDir());
         try {
             long copied = 0;
             try (InputStream in = resolver.openInputStream(source); OutputStream out = new FileOutputStream(stage)) {
@@ -833,7 +931,7 @@ public final class PhotosFreeMove {
                 while ((n = in.read(buffer)) > 0) {
                     out.write(buffer, 0, n);
                     copied += n;
-                    if (stop) throw new IOException("Stopped");
+                    checkCopyRunning();
                 }
             }
             if (copied == 0) throw new IOException("The original is empty");
@@ -853,11 +951,16 @@ public final class PhotosFreeMove {
             if (!PhotosDedupBreaker.tag(stage, "loki-free:" + j.dedupKey)) {
                 throw new IOException("This file type cannot be tagged, so Google would match the old copy");
             }
-            if (stop) throw new IOException("Stopped");
+            checkCopyRunning();
             j.copyUri = publish(context, stage, j);
+            j.since = System.currentTimeMillis();
         } finally {
             stage.delete();
         }
+    }
+
+    private static void checkCopyRunning() throws IOException {
+        if (stop || Thread.currentThread().isInterrupted()) throw new IOException("Stopped");
     }
 
     private static Uri originalVideoSource(Uri source) {
@@ -933,8 +1036,12 @@ public final class PhotosFreeMove {
                 if (out == null) throw new IOException("Could not write the copy");
                 byte[] buffer = new byte[1 << 18];
                 int n;
-                while ((n = in.read(buffer)) > 0) out.write(buffer, 0, n);
+                while ((n = in.read(buffer)) > 0) {
+                    checkCopyRunning();
+                    out.write(buffer, 0, n);
+                }
             }
+            checkCopyRunning();
             values.clear();
             values.put(MediaStore.MediaColumns.IS_PENDING, 0);
             resolver.update(uri, values, null, null);
