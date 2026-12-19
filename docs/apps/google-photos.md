@@ -32,6 +32,8 @@
 
 In **Storage audit**, you can filter charged items by favourite status or album, and export the filtered list with **Export CSV**. **Album diagnostics** reports unresolved memberships and sharing-only collections from the local library cache.
 
+Tap **Favourites** or **In any album** once to show matching items, again to show **Non-favourites** or **In no album**, and a third time to clear that filter. Items with unknown status are excluded when that filter is active. Choosing a specific album replaces the album membership filter.
+
 Before moving an original to Trash, Loki verifies that the uploaded copy is free, that the capture time matches to the second, and that photo or video resolution has not decreased. It also checks favourites and album membership. Restoring those memberships and favourites is supported on Photos `8.4.0.1038368332`; if Loki cannot preserve or verify them, it keeps the original. Descriptions and people tags are not copied. The resolution check does not compare compression or image detail at the same dimensions.
 
 ## Questions

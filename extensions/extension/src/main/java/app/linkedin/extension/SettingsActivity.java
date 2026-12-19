@@ -2092,10 +2092,26 @@ public class SettingsActivity extends Activity {
     private int pickWhere;   // 0 all, 1 on this phone, 2 only in Google Photos
     private int pickSort;    // 0 largest, 1 newest, 2 oldest
     private String pickQuery = "";
-    private boolean pickFavorites;
-    private boolean pickInAlbum;
+    private PickerFilter pickFavorites = PickerFilter.ALL;
+    private PickerFilter pickAlbumMembership = PickerFilter.ALL;
     private String pickAlbum;
     private boolean exportingPhotosCsv;
+
+    private enum PickerFilter {
+        ALL, INCLUDE, EXCLUDE;
+
+        PickerFilter next() {
+            switch (this) {
+                case ALL: return INCLUDE;
+                case INCLUDE: return EXCLUDE;
+                default: return ALL;
+            }
+        }
+
+        boolean matches(Boolean present) {
+            return this == ALL || (present != null && present == (this == INCLUDE));
+        }
+    }
 
     private void exportPhotosCsv(List<app.loki.extension.PhotosLibrary.Item> items) {
         if (exportingPhotosCsv) return;
@@ -2117,7 +2133,9 @@ public class SettingsActivity extends Activity {
         Map<String, String> albums = new java.util.TreeMap<>();
         int here = 0;
         int favorites = 0;
+        int nonFavorites = 0;
         int inAlbums = 0;
+        int noAlbums = 0;
         int unresolvedAlbums = 0;
         for (app.loki.extension.PhotosLibrary.Item item : a.largest) {
             if (item.dedupKey == null || (item.uri == null && item.mediaKey == null)) continue;
@@ -2125,7 +2143,9 @@ public class SettingsActivity extends Activity {
             if (item.uri != null) here++;
             if (item.metadata != null) {
                 if (item.metadata.favorite) favorites++;
+                else nonFavorites++;
                 if (item.metadata.hasAlbums()) inAlbums++;
+                else if (!item.metadata.albumsIncomplete()) noAlbums++;
                 if (item.metadata.albumsIncomplete()) unresolvedAlbums++;
                 for (app.loki.extension.PhotosCarry.Album album : item.metadata.albums()) {
                     albums.put(album.key, album.name);
@@ -2138,9 +2158,17 @@ public class SettingsActivity extends Activity {
         for (app.loki.extension.PhotosLibrary.Item item : all) {
             if (pickWhere == 1 && item.uri == null) continue;
             if (pickWhere == 2 && item.uri != null) continue;
-            if (pickFavorites && (item.metadata == null || !item.metadata.favorite)) continue;
-            if (pickInAlbum && (item.metadata == null || !item.metadata.hasAlbums())) continue;
-            if (pickAlbum != null && (item.metadata == null || !item.metadata.inAlbum(pickAlbum))) continue;
+            app.loki.extension.PhotosCarry.Metadata metadata = item.metadata;
+            if (!pickFavorites.matches(metadata == null ? null : metadata.favorite)) continue;
+            if (pickAlbumMembership != PickerFilter.ALL) {
+                Boolean inAlbum = null;
+                if (metadata != null) {
+                    if (metadata.hasAlbums()) inAlbum = true;
+                    else if (!metadata.albumsIncomplete()) inAlbum = false;
+                }
+                if (!pickAlbumMembership.matches(inAlbum)) continue;
+            }
+            if (pickAlbum != null && (metadata == null || !metadata.inAlbum(pickAlbum))) continue;
             if (!q.isEmpty() && (item.name == null || !item.name.toLowerCase(Locale.ROOT).contains(q))) continue;
             items.add(item);
         }
@@ -2205,11 +2233,19 @@ public class SettingsActivity extends Activity {
                 photosChip("Largest", pickSort == 0, () -> { pickSort = 0; pickShown = 30; refresh(); }),
                 photosChip("Newest", pickSort == 1, () -> { pickSort = 1; pickShown = 30; refresh(); }),
                 photosChip("Oldest", pickSort == 2, () -> { pickSort = 2; pickShown = 30; refresh(); })));
+        String favoriteFilter = pickFavorites == PickerFilter.EXCLUDE
+                ? tr("Non-favourites") + " " + nonFavorites : tr("Favourites") + " " + favorites;
+        String albumFilter = pickAlbumMembership == PickerFilter.EXCLUDE
+                ? tr("In no album") + " " + noAlbums : tr("In any album") + " " + inAlbums;
         content.addView(photosChips(
-                photosChip(tr("Favourites") + " " + favorites, pickFavorites,
-                        () -> { pickFavorites = !pickFavorites; pickShown = 30; refresh(); }),
-                photosChip(tr("In any album") + " " + inAlbums, pickInAlbum,
-                        () -> { pickInAlbum = !pickInAlbum; pickAlbum = null; pickShown = 30; refresh(); }),
+                photosChip(favoriteFilter, pickFavorites != PickerFilter.ALL,
+                        () -> { pickFavorites = pickFavorites.next(); pickShown = 30; refresh(); }),
+                photosChip(albumFilter, pickAlbumMembership != PickerFilter.ALL, () -> {
+                    pickAlbumMembership = pickAlbumMembership.next();
+                    pickAlbum = null;
+                    pickShown = 30;
+                    refresh();
+                }),
                 photosChip(pickAlbum == null ? "Choose album" : tr("Album") + ": " + albums.get(pickAlbum),
                         pickAlbum != null, () -> choosePickAlbum(albums))));
         if (unresolvedAlbums > 0) {
@@ -2298,7 +2334,7 @@ public class SettingsActivity extends Activity {
         }
         tinted(ask("Choose album").setSingleChoiceItems(names, keys.indexOf(pickAlbum) + 1, (dialog, choice) -> {
             pickAlbum = choice == 0 ? null : keys.get(choice - 1);
-            pickInAlbum = false;
+            pickAlbumMembership = PickerFilter.ALL;
             pickShown = 30;
             dialog.dismiss();
             refresh();
