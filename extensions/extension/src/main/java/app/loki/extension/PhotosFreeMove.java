@@ -10,6 +10,8 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
+import android.graphics.BitmapFactory;
+import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.provider.MediaStore;
 
@@ -31,13 +33,12 @@ import java.util.Locale;
  * Move to free storage: re-uploads charged photos and videos so they stop counting against Google storage.
  *
  * Per item, in order, never skipping a check:
- * 1. Copy the original: the file on this phone, or, when it is only in Google Photos, Google's exact original
- *    through Photos' own media provider (the same download Photos does when you share a backed-up photo).
- * 2. Tag the copy (PhotosDedupBreaker) so Google takes it as a new item, not the old charged one.
- * 3. Save it to Pictures/Loki free copies, with the original's date taken.
+ * 1. Copy the file on this phone, or request the original through Photos' media provider if it is cloud-only.
+ * 2. Verify the file's resolution and write the original's UTC capture time to videos before tagging the copy.
+ * 3. Save it to Pictures/Loki free copies.
  * 4. Wait for Photos to index it, then start Photos' own "Back up now" for it.
  * 5. Wait until Google lists the copy with quota_charged_bytes = 0, and still 0 two minutes later.
- * 6. Only then move the old charged copy to Trash (Google's copy only; the phone's file stays).
+ * 6. Check capture time and resolution, restore and check favorites and albums, then move the old copy to Trash.
  * The first item runs alone; if its copy comes back charged, everything stops. Progress is kept in a file, so a
  * restart of Photos continues where it was.
  */
@@ -92,7 +93,9 @@ public final class PhotosFreeMove {
         public int local;
         public long bytes;
         public long chargedBytes;
-        public long takenAt;
+        long sourceUtc;
+        int sourceWidth, sourceHeight;
+        boolean photoResolutionChecked;
         public boolean video;
         public String mime;
         public String copyUri;
@@ -100,14 +103,23 @@ public final class PhotosFreeMove {
         public long since;
         public int state;
         public String note = "";
+        /** -1 if a favourite write may have started but its queue ID was not recorded. */
+        long favoriteAction;
+        long favoriteVersion = -1;
         /** This pass: free copy re-checked, old Google copy goes to Trash in the batch call. */
         transient boolean readyToTrash;
+        /** Time of the last metadata write or check that is still waiting for sync. */
+        transient long metadataStarted;
+        transient long favoriteSettled;
 
         JSONObject json() throws Exception {
             return new JSONObject().put("account", account).put("dedupKey", dedupKey).put("name", name)
                     .put("sourceUri", sourceUri).put("fromCloud", fromCloud)
                     .put("origUri", origUri).put("origPath", origPath).put("origName", origName).put("local", local).put("bytes", bytes).put("chargedBytes", chargedBytes)
-                    .put("takenAt", takenAt).put("video", video).put("mime", mime).put("copyUri", copyUri)
+                    .put("sourceUtc", sourceUtc).put("sourceWidth", sourceWidth).put("sourceHeight", sourceHeight)
+                    .put("photoResolutionChecked", photoResolutionChecked)
+                    .put("video", video).put("mime", mime).put("copyUri", copyUri)
+                    .put("favoriteAction", favoriteAction).put("favoriteVersion", favoriteVersion)
                     .put("copyKey", copyKey).put("since", since).put("state", state).put("note", note);
         }
 
@@ -124,7 +136,11 @@ public final class PhotosFreeMove {
             j.local = o.optInt("local");
             j.bytes = o.optLong("bytes");
             j.chargedBytes = o.optLong("chargedBytes");
-            j.takenAt = o.optLong("takenAt");
+            // Older jobs recorded the library's wall-clock timestamp, not a UTC instant.
+            j.sourceUtc = o.optLong("sourceUtc");
+            j.sourceWidth = o.optInt("sourceWidth");
+            j.sourceHeight = o.optInt("sourceHeight");
+            j.photoResolutionChecked = o.optBoolean("photoResolutionChecked");
             j.video = o.optBoolean("video");
             j.mime = o.optString("mime", null);
             j.copyUri = o.optString("copyUri", null);
@@ -132,6 +148,8 @@ public final class PhotosFreeMove {
             j.since = o.optLong("since");
             j.state = o.optInt("state");
             j.note = o.optString("note");
+            j.favoriteAction = o.optLong("favoriteAction");
+            j.favoriteVersion = o.optLong("favoriteVersion", -1);
             return j;
         }
     }
@@ -176,7 +194,7 @@ public final class PhotosFreeMove {
         return jobs;
     }
 
-    private static void save(Context context) {
+    private static boolean save(Context context) {
         try {
             JSONArray list = new JSONArray();
             for (Job j : jobs) list.put(j.json());
@@ -184,12 +202,11 @@ public final class PhotosFreeMove {
             try (OutputStream out = new FileOutputStream(tmp)) {
                 out.write(new JSONObject().put("halted", halted).put("jobs", list).toString().getBytes("UTF-8"));
             }
-            if (!tmp.renameTo(f)) {
-                f.delete();
-                tmp.renameTo(f);
-            }
+            if (!tmp.renameTo(f)) throw new IOException("Could not replace the progress file");
+            return true;
         } catch (Throwable error) {
             LokiLog.note("photos free move: could not save progress: " + error);
+            return false;
         }
     }
 
@@ -245,7 +262,6 @@ public final class PhotosFreeMove {
                 j.mime = item.mime == null || item.mime.isEmpty() ? null : item.mime;
                 j.bytes = item.localBytes;
                 j.chargedBytes = item.bytes;
-                j.takenAt = item.time;
                 j.video = item.video;
                 j.state = QUEUED;
                 jobs.add(j);
@@ -280,16 +296,26 @@ public final class PhotosFreeMove {
             halted = "";
             for (Job j : jobs) {
                 if (j.state != FAILED) continue;
-                long[] copy = j.copyKey == null ? null : cloudCopy(context, j.account, j.copyKey);
-                if (copy != null && copy[0] == 0) {
+                String previousKey = j.copyKey;
+                CloudCopy copy = uploadedCopy(context, j);
+                if (copy != null && copy.chargedBytes == 0) {
+                    if (!hasCheckedSource(j) || j.favoriteAction < 0) {
+                        j.note = "The existing free copy cannot be verified. Move that copy to Trash before retrying; original kept";
+                        continue;
+                    }
                     j.state = FREE;
-                    j.since = System.currentTimeMillis() - SETTLE;
+                    j.since = System.currentTimeMillis() - (j.copyKey.equals(previousKey) ? SETTLE : 0);
                 } else {
                     j.state = QUEUED;
                     j.copyUri = null;
                     j.copyKey = null;
+                    j.favoriteAction = 0;
+                    j.favoriteVersion = -1;
+                    j.photoResolutionChecked = false;
                 }
                 j.note = "";
+                j.metadataStarted = 0;
+                j.favoriteSettled = 0;
                 n++;
             }
             save(context);
@@ -403,8 +429,13 @@ public final class PhotosFreeMove {
     private static boolean advance(Context context, Job j) {
         long now = System.currentTimeMillis();
         try {
+            if (j.state > QUEUED && j.state < DONE && !hasCheckedSource(j)) {
+                fail(j, "This copy was prepared before capture-time and resolution checks; original kept. Retry to prepare a new copy");
+                return true;
+            }
             switch (j.state) {
                 case QUEUED:
+                    PhotosCarry.checkOriginal(context, j.account, j.dedupKey);
                     copy(context, j);
                     j.state = COPIED;
                     j.since = now;
@@ -428,37 +459,57 @@ public final class PhotosFreeMove {
                 case INDEXED:
                     return false; // uploadBatch starts Photos' Back up now for the whole batch
                 case UPLOADING: {
-                    long[] cloud = cloudCopy(context, j.account, j.copyKey);
+                    CloudCopy cloud = uploadedCopy(context, j);
                     if (cloud == null) {
-                        if (now - j.since > UPLOAD_WAIT) fail(j, "Not uploaded after 6 hours; check Photos' backup");
+                        if (now - j.since > UPLOAD_WAIT) {
+                            fail(j, "Could not confirm the upload in Photos after 6 hours; original kept");
+                        } else {
+                            j.note = "Waiting for Google Photos to confirm the backup on this phone";
+                        }
                         return false;
                     }
-                    if (cloud[0] > 0) {
-                        fail(j, "Google charged the new copy too (" + PhotosLibrary.size(cloud[0]) + ")");
+                    if (cloud.chargedBytes > 0) {
+                        fail(j, "Google charged the new copy too (" + PhotosLibrary.size(cloud.chargedBytes) + ")");
                         halt(context, "Stopped: the re-uploaded copy of " + j.name + " still counts against your storage, "
                                 + "so nothing more was moved and the old copy was kept. Check Unlimited backup (Pixel XL).");
                         return true;
                     }
                     j.state = FREE;
                     j.since = now;
+                    j.note = "";
                     return true;
                 }
                 case FREE: {
                     // Give Photos' sync time to fill in Google's verdict, then check the copy once more.
                     if (now - j.since < SETTLE) return false;
-                    long[] copy = cloudCopy(context, j.account, j.copyKey);
-                    if (copy == null || copy[0] > 0) {
+                    String checkedKey = j.copyKey;
+                    CloudCopy copy;
+                    CloudCopy old;
+                    try (SQLiteDatabase db = open(context, j.account)) {
+                        copy = uploadedCopy(db, j);
+                        old = readCloudCopy(db, j.dedupKey);
+                    }
+                    if (copy == null || copy.chargedBytes > 0) {
                         fail(j, copy == null ? "The new copy is no longer in your library" : "Google charged the new copy too ("
-                                + PhotosLibrary.size(copy[0]) + ")");
+                                + PhotosLibrary.size(copy.chargedBytes) + ")");
                         if (copy != null) halt(context, "Stopped: the re-uploaded copy of " + j.name + " counts against your "
                                 + "storage, so nothing more was moved and the old copy was kept.");
                         return true;
                     }
-                    long[] old = cloudCopy(context, j.account, j.dedupKey);
+                    if (!j.copyKey.equals(checkedKey)) {
+                        j.since = now;
+                        return true;
+                    }
+                    int originalWidth = old == null ? j.sourceWidth : old.width;
+                    int originalHeight = old == null ? j.sourceHeight : old.height;
+                    if (!checkCloudResolution(j, originalWidth, originalHeight, copy, now)) return j.state == FAILED;
+                    long originalTime = old == null ? j.sourceUtc : old.captureUtc;
+                    if (!preserveCaptureTime(j, originalTime, copy.captureUtc, now)) return j.state == FAILED;
                     if (old == null) {
                         finishTrashed(context, j, "The old copy was already gone");
                         return true;
                     }
+                    if (!preserveMetadata(context, j, now)) return j.state == FAILED;
                     j.readyToTrash = true;
                     return false; // trashBatch moves the old Google copies to Trash together
                 }
@@ -469,6 +520,92 @@ public final class PhotosFreeMove {
             fail(j, PhotosInternals.root(error));
             return true;
         }
+    }
+
+    private static boolean checkCloudResolution(Job job, int width, int height, CloudCopy copy, long now) {
+        if (hasResolution(width, height) && hasResolution(copy.width, copy.height)) {
+            if (atLeastResolution(copy.width, copy.height, width, height)) return true;
+            fail(job, "The free copy has lower resolution (" + resolution(copy.width, copy.height)
+                    + " instead of " + resolution(width, height) + "); original kept");
+        } else if (now - job.since >= SETTLE + INDEX_WAIT) {
+            fail(job, "Could not verify the resolution; original kept");
+        } else {
+            job.note = "Waiting to verify the resolution on the free copy";
+        }
+        return false;
+    }
+
+    private static boolean preserveCaptureTime(Job job, long original, long copy, long now) {
+        // MP4 movie headers store whole seconds. A sub-second difference alone is not a date change.
+        if (sameCaptureSecond(original, copy)) return true;
+        // The cloud record can lag behind indexing or a date correction made in Photos.
+        if (now - job.since >= SETTLE + INDEX_WAIT) {
+            fail(job, original == 0 || copy == 0 ? "Could not verify the capture date; original kept"
+                    : "Capture time differs: original " + utcTime(original) + ", copy " + utcTime(copy) + "; original kept");
+        } else {
+            job.note = "Waiting to verify the capture date on the free copy";
+        }
+        return false;
+    }
+
+    private static boolean sameCaptureSecond(long original, long copy) {
+        return original != 0 && copy != 0 && Math.floorDiv(original, 1000L) == Math.floorDiv(copy, 1000L);
+    }
+
+    private static String utcTime(long millis) {
+        java.text.SimpleDateFormat format = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss 'UTC'", Locale.ROOT);
+        format.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+        return format.format(new java.util.Date(millis));
+    }
+
+    private static boolean preserveMetadata(Context context, Job j, long now) {
+        try {
+            if (j.favoriteAction < 0) {
+                fail(j, "Favourite sync could not be tracked; original kept");
+                return false;
+            }
+            if (j.favoriteAction > 0) {
+                if (PhotosInternals.favoritePending(context, j.account, j.favoriteAction)) {
+                    j.favoriteSettled = 0;
+                    if (j.metadataStarted == 0) j.metadataStarted = now;
+                    if (now - j.metadataStarted >= INDEX_WAIT) fail(j, "Favourite sync did not finish; original kept");
+                    return false;
+                }
+                if (j.favoriteSettled == 0) j.favoriteSettled = now;
+                if (now - j.favoriteSettled < 2 * POLL) return false;
+            }
+            if (PhotosCarry.matches(context, j.account, j.dedupKey, j.copyKey, j.favoriteVersion)) {
+                j.note = "Favorites and album memberships verified";
+                return true;
+            }
+            if (j.metadataStarted == 0) {
+                Long favoriteVersion = PhotosCarry.favoriteVersionToReplace(context, j.account, j.dedupKey, j.copyKey);
+                if (favoriteVersion != null && j.favoriteAction == 0) {
+                    synchronized (LOCK) {
+                        j.favoriteAction = -1;
+                        j.favoriteVersion = favoriteVersion;
+                        if (!save(context)) throw new IOException("Could not save favourite sync progress");
+                    }
+                    long action = PhotosInternals.favoriteCopy(context, j.account, j.copyKey);
+                    synchronized (LOCK) {
+                        j.favoriteAction = action;
+                        if (!save(context)) {
+                            j.favoriteAction = -1;
+                            throw new IOException("Could not record favourite sync action");
+                        }
+                    }
+                    j.favoriteSettled = 0;
+                }
+                PhotosCarry.restoreAlbums(context, j.account, j.dedupKey, j.copyKey);
+                j.metadataStarted = now;
+                j.note = "Waiting for Google Photos to sync favorites and albums";
+            } else if (now - j.metadataStarted >= INDEX_WAIT) {
+                fail(j, "Could not verify favorites and albums on the free copy; original kept");
+            }
+        } catch (Exception error) {
+            fail(j, "Could not preserve favorites and albums; original kept: " + PhotosInternals.root(error));
+        }
+        return false;
     }
 
     /** One Back up now per account for every item of the batch that Photos has indexed. Returns true if waiting. */
@@ -663,7 +800,20 @@ public final class PhotosFreeMove {
 
     private static void copy(Context context, Job j) throws Exception {
         ContentResolver resolver = context.getContentResolver();
+        try (SQLiteDatabase db = open(context, j.account)) {
+            CloudCopy original = readCloudCopy(db, j.dedupKey);
+            if (original == null || original.captureUtc == 0) {
+                throw new IOException("Could not read the original capture time; original kept");
+            }
+            if (!hasResolution(original.width, original.height)) {
+                throw new IOException("Could not read the original resolution; original kept");
+            }
+            j.sourceUtc = original.captureUtc;
+            j.sourceWidth = original.width;
+            j.sourceHeight = original.height;
+        }
         Uri source = Uri.parse(j.sourceUri);
+        if (j.fromCloud && j.video) source = originalVideoSource(source);
         if (!j.fromCloud && j.origPath == null) {
             try (Cursor c = resolver.query(source, new String[]{MediaStore.MediaColumns.RELATIVE_PATH,
                     MediaStore.MediaColumns.DISPLAY_NAME}, null, null, null)) {
@@ -691,6 +841,19 @@ public final class PhotosFreeMove {
                 }
             }
             if (copied == 0) throw new IOException("The original is empty");
+            if (j.video) {
+                verifyVideoResolution(stage, j);
+                PhotosVideoDates.writeCaptureTime(stage, j.sourceUtc);
+            } else {
+                BitmapFactory.Options bounds = new BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                BitmapFactory.decodeFile(stage.getAbsolutePath(), bounds);
+                if (!hasResolution(bounds.outWidth, bounds.outHeight)) {
+                    throw new IOException("Could not read the photo resolution from the file; original kept");
+                }
+                verifyStagedResolution(j, bounds.outWidth, bounds.outHeight);
+                j.photoResolutionChecked = true;
+            }
             if (!PhotosDedupBreaker.tag(stage, "loki-free:" + j.dedupKey)) {
                 throw new IOException("This file type cannot be tagged, so Google would match the old copy");
             }
@@ -700,6 +863,61 @@ public final class PhotosFreeMove {
         }
     }
 
+    private static Uri originalVideoSource(Uri source) {
+        // Photos' video cache uses the inner URI, without the requested quality. Put original downloads
+        // in a separate cache entry. The provider resolves the media key from the path, not the fragment.
+        List<String> segments = source.getPathSegments();
+        Uri.Builder request = source.buildUpon().path(null);
+        for (int i = 0; i < segments.size(); i++) {
+            String segment = segments.get(i);
+            if (i == 2) segment = Uri.parse(segment).buildUpon().fragment("loki-original-video").build().toString();
+            request.appendPath(segment);
+        }
+        return request.build();
+    }
+
+    private static void verifyVideoResolution(File stage, Job job) throws IOException {
+        MediaMetadataRetriever media = new MediaMetadataRetriever();
+        int width, height;
+        try {
+            media.setDataSource(stage.getAbsolutePath());
+            width = Integer.parseInt(media.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
+            height = Integer.parseInt(media.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
+        } catch (RuntimeException error) {
+            throw new IOException("Could not read the video resolution from the file; original kept", error);
+        } finally {
+            media.release();
+        }
+        verifyStagedResolution(job, width, height);
+    }
+
+    private static void verifyStagedResolution(Job job, int width, int height) throws IOException {
+        if (!atLeastResolution(width, height, job.sourceWidth, job.sourceHeight)) {
+            String source = job.fromCloud ? "Photos downloaded" : "The phone file is";
+            throw new IOException(source + " " + resolution(width, height) + " instead of "
+                    + resolution(job.sourceWidth, job.sourceHeight) + "; nothing uploaded, original kept");
+        }
+    }
+
+    private static boolean hasResolution(int width, int height) {
+        return width > 0 && height > 0;
+    }
+
+    private static boolean hasCheckedSource(Job job) {
+        return job.sourceUtc != 0 && hasResolution(job.sourceWidth, job.sourceHeight)
+                && (job.video || job.photoResolutionChecked);
+    }
+
+    private static boolean atLeastResolution(int width, int height, int originalWidth, int originalHeight) {
+        // The library and the file can report the same rotated media with width and height swapped.
+        return Math.min(width, height) >= Math.min(originalWidth, originalHeight)
+                && Math.max(width, height) >= Math.max(originalWidth, originalHeight);
+    }
+
+    private static String resolution(int width, int height) {
+        return width + " × " + height;
+    }
+
     private static String publish(Context context, File stage, Job j) throws Exception {
         ContentValues values = new ContentValues();
         String name = j.name == null || j.name.isEmpty() ? (j.video ? "video.mp4" : "photo.jpg") : j.name;
@@ -707,7 +925,7 @@ public final class PhotosFreeMove {
         values.put(MediaStore.MediaColumns.MIME_TYPE, j.mime);
         values.put(MediaStore.MediaColumns.RELATIVE_PATH, FOLDER);
         values.put(MediaStore.MediaColumns.IS_PENDING, 1);
-        if (j.takenAt > 0) values.put(MediaStore.MediaColumns.DATE_TAKEN, j.takenAt);
+        if (j.sourceUtc != 0) values.put(MediaStore.MediaColumns.DATE_TAKEN, j.sourceUtc);
         Uri collection = j.mime.startsWith("video/") ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI
                 : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
         ContentResolver resolver = context.getContentResolver();
@@ -730,7 +948,7 @@ public final class PhotosFreeMove {
         }
     }
 
-    private static SQLiteDatabase open(Context context, int account) {
+    static SQLiteDatabase open(Context context, int account) {
         File file = context.getDatabasePath("gphotos" + account + ".db");
         return SQLiteDatabase.openDatabase(file.getAbsolutePath(), null,
                 SQLiteDatabase.OPEN_READONLY | SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING);
@@ -738,30 +956,74 @@ public final class PhotosFreeMove {
 
     /** The copy's dedup key once Photos has indexed it (local_media and media rows both present). */
     private static String indexedKey(Context context, Job j) {
-        if (j.copyUri == null) return null;
-        Uri uri = Uri.parse(j.copyUri);
-        String id = uri.getLastPathSegment();
-        String kind = j.mime != null && j.mime.startsWith("video/") ? "video" : "images";
-        try (SQLiteDatabase db = open(context, j.account);
-             Cursor c = db.rawQuery("SELECT l.dedup_key FROM local_media l JOIN media m ON m.dedup_key = l.dedup_key "
-                             + "WHERE l.content_uri = ? OR l.content_uri LIKE ? LIMIT 1",
-                     new String[]{j.copyUri, "content://media/%/" + kind + "/media/" + id})) {
-            return c.moveToFirst() ? c.getString(0) : null;
-        } catch (Throwable error) {
+        try (SQLiteDatabase db = open(context, j.account)) {
+            return indexedKey(db, j);
+        } catch (RuntimeException error) {
             return null;
         }
     }
 
-    /** {quota_charged_bytes} of Google's copy of this item, or null when Google has none (or it is in Trash). */
-    static long[] cloudCopy(Context context, int account, String dedupKey) {
-        try (SQLiteDatabase db = open(context, account)) {
-            boolean trash = PhotosLibraryColumns.has(db, "remote_media", "trash_timestamp");
-            try (Cursor c = db.rawQuery("SELECT COUNT(*), MAX(COALESCE(quota_charged_bytes, 0)) FROM remote_media WHERE dedup_key = ?"
-                    + (trash ? " AND (trash_timestamp IS NULL OR trash_timestamp = 0)" : ""), new String[]{dedupKey})) {
-                return c.moveToFirst() && c.getInt(0) > 0 ? new long[]{c.getLong(1)} : null;
-            }
-        } catch (Throwable error) {
+    private static String indexedKey(SQLiteDatabase db, Job j) {
+        if (j.copyUri == null) return null;
+        Uri uri = Uri.parse(j.copyUri);
+        String id = uri.getLastPathSegment();
+        String kind = j.mime != null && j.mime.startsWith("video/") ? "video" : "images";
+        String primaryUri = "content://media/external_primary/" + kind + "/media/" + id;
+        try (Cursor c = db.rawQuery("SELECT DISTINCT l.dedup_key FROM local_media l JOIN media m ON m.dedup_key = l.dedup_key "
+                + "WHERE l.content_uri IN (?, ?) AND l.state = 0 LIMIT 2", new String[]{j.copyUri, primaryUri})) {
+            if (!c.moveToFirst()) return null;
+            String key = c.getString(0);
+            return c.moveToNext() ? null : key;
+        }
+    }
+
+    private static final class CloudCopy {
+        final long chargedBytes, captureUtc;
+        final int width, height;
+
+        CloudCopy(long chargedBytes, long captureUtc, int width, int height) {
+            this.chargedBytes = chargedBytes;
+            this.captureUtc = captureUtc;
+            this.width = width;
+            this.height = height;
+        }
+    }
+
+    private static CloudCopy uploadedCopy(Context context, Job job) {
+        if (job.copyKey == null && job.copyUri == null) return null;
+        try (SQLiteDatabase db = open(context, job.account)) {
+            return uploadedCopy(db, job);
+        } catch (RuntimeException error) {
             return null;
+        }
+    }
+
+    private static CloudCopy uploadedCopy(SQLiteDatabase db, Job job) {
+        if (job.copyKey != null && !job.copyKey.equals(job.dedupKey)) {
+            CloudCopy copy = readCloudCopy(db, job.copyKey);
+            if (copy != null) return copy;
+        }
+        // Never reassign a pending favourite action to another item.
+        if (job.favoriteAction != 0) return null;
+        // Photos can change a file's indexed key after syncing. Re-identify only the exact staging URI.
+        String currentKey = indexedKey(db, job);
+        if (currentKey == null || currentKey.equals(job.dedupKey) || currentKey.equals(job.copyKey)) return null;
+        CloudCopy copy = readCloudCopy(db, currentKey);
+        if (copy != null) job.copyKey = currentKey;
+        return copy;
+    }
+
+    /** Photos stores a separate UTC instant and wall-clock capture timestamp. Only the former is suitable for MP4. */
+    private static CloudCopy readCloudCopy(SQLiteDatabase db, String dedupKey) {
+        java.util.Set<String> columns = PhotosLibrary.columns(db, "remote_media");
+        String filter = "dedup_key = ? AND state = 0"
+                + (columns.contains("trash_timestamp") ? " AND COALESCE(trash_timestamp, 0) = 0" : "");
+        String canonical = columns.contains("is_canonical") ? "r.is_canonical DESC, " : "";
+        try (Cursor c = db.rawQuery("SELECT (SELECT MAX(COALESCE(quota_charged_bytes, 0)) FROM remote_media WHERE "
+                + filter + "), m.utc_timestamp, r.width, r.height FROM (SELECT * FROM remote_media WHERE " + filter
+                + ") r LEFT JOIN media m ON m.dedup_key = r.dedup_key ORDER BY " + canonical
+                + "(NULLIF(r.collection_id, '') IS NULL) DESC, r._id ASC LIMIT 1", new String[]{dedupKey, dedupKey})) {
+            return c.moveToFirst() ? new CloudCopy(c.getLong(0), c.getLong(1), c.getInt(2), c.getInt(3)) : null;
         }
     }
 

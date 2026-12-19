@@ -16,6 +16,8 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 
 /**
@@ -33,6 +35,9 @@ public final class PhotosInternals {
     static final String UPLOAD_TASK =
             "com.google.android.apps.photos.upload.background.full.UploadInBackgroundManagerImpl$StartBackgroundUpload";
     static final String TRASH_TASK = "com.google.android.apps.photos.trash.MoveToTrashActionWrapper";
+    private static final String FAVORITES_TASK = "com.google.android.apps.photos.favorites.FavoritesTask";
+    private static final String ADD_TO_ALBUM_TASK = "com.google.android.apps.photos.album.tasks.AddMediaToAlbumTask";
+    private static final String ADD_TO_SHARED_ALBUM_TASK = "com.google.android.apps.photos.envelope.addmedia.AddMediaToEnvelopeTask";
 
     /** Why the last call failed, for the report. */
     public static volatile String lastError = "";
@@ -139,6 +144,10 @@ public final class PhotosInternals {
 
     /** Runs the task's body (its one (Context) method that returns Photos' TaskResult) and returns true on 200. */
     private static boolean run(Context context, Object task) throws Exception {
+        return taskResult(context, task) != null;
+    }
+
+    private static Object taskResult(Context context, Object task) throws Exception {
         Method body = null;
         for (Class<?> c = task.getClass(); c != null && body == null; c = c.getSuperclass()) {
             for (Method m : c.getDeclaredMethods()) {
@@ -156,7 +165,7 @@ public final class PhotosInternals {
         if (result == null) throw new IllegalStateException("task returned nothing");
         Field status = field(result.getClass(), PhotosNames.get("result.status"));
         int code = status.getInt(result);
-        if (code == 200) return true;
+        if (code == 200) return result;
         Exception error = null;
         for (Class<?> c = result.getClass(); c != null; c = c.getSuperclass()) {
             for (Field f : c.getDeclaredFields()) {
@@ -167,7 +176,73 @@ public final class PhotosInternals {
             }
         }
         lastError = "Photos answered " + code + (error == null ? "" : ": " + error);
-        return false;
+        return null;
+    }
+
+    private static void set(Object object, String name, Object value) throws Exception {
+        field(object.getClass(), name).set(object, value);
+    }
+
+    // These argument layouts were checked against the installed 8.4.0.1038368332 APK.
+    // A different release must be mapped and verified before enabling its write actions.
+    private static void requireMetadataBindings(Context context) throws Exception {
+        String version = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName;
+        if (!"8.4.0.1038368332".equals(version)) throw new IllegalStateException("Metadata writes are unsupported on this Photos version");
+    }
+
+    static long favoriteCopy(Context context, int account, String key) throws Exception {
+        requireMetadataBindings(context);
+        Class<?> strategy = Class.forName("vos");
+        Constructor<?> constructor = Class.forName(FAVORITES_TASK)
+                .getConstructor(int.class, Collection.class, boolean.class, strategy);
+        List<Object> media = allMedia(context, account, Collections.singletonList(key));
+        if (media.size() != 1) throw new IllegalStateException("Free copy has no media row");
+        Object result = taskResult(context, constructor.newInstance(account, media, true, field(strategy, "a").get(null)));
+        if (result == null) throw new IllegalStateException("Photos could not mark the free copy as a favourite");
+        long actionId = taskBundle(result).getLong("LocalResult__action_id");
+        if (actionId <= 0) throw new IllegalStateException("Photos did not provide a favourite sync action");
+        return actionId;
+    }
+
+    static boolean favoritePending(Context context, int account, long actionId) throws Exception {
+        requireMetadataBindings(context);
+        Class<?> service = Class.forName("ohk");
+        Object queue = Class.forName("cfhm").getMethod("e", Context.class, Class.class).invoke(null, context, service);
+        return (Boolean) Class.forName("ojz").getMethod("z", int.class, long.class).invoke(queue, account, actionId);
+    }
+
+    static void addCopyToAlbum(Context context, int account, String album, String key, boolean shared) throws Exception {
+        requireMetadataBindings(context);
+        Class<?> builderClass = Class.forName(shared ? "aieu" : "pit");
+        Class<?> taskClass = Class.forName(shared ? ADD_TO_SHARED_ALBUM_TASK : ADD_TO_ALBUM_TASK);
+        Object builder;
+        if (shared) {
+            builder = builderClass.getConstructor().newInstance();
+            set(builder, "a", account);
+            set(builder, "b", album);
+            set(builder, "f", Collections.singletonList(key));
+            set(builder, "g", new HashMap<>());
+        } else {
+            builder = builderClass.getConstructor(int.class).newInstance(account);
+            set(builder, "b", album);
+            set(builder, "d", Collections.singletonList(key));
+        }
+        Object task = builderClass.getMethod("a").invoke(builder);
+        if (!taskClass.isInstance(task)) throw new IllegalStateException("Photos did not create an album task");
+        Object result = taskResult(context, task);
+        if (result == null || taskBundle(result).getInt(shared ? "added_media_count" : "num_added") != 1) {
+            throw new IllegalStateException("Photos did not confirm adding the free copy to the album");
+        }
+    }
+
+    private static android.os.Bundle taskBundle(Object result) throws Exception {
+        for (Method method : result.getClass().getDeclaredMethods()) {
+            if (method.getParameterCount() == 0 && method.getReturnType() == android.os.Bundle.class) {
+                method.setAccessible(true);
+                return (android.os.Bundle) method.invoke(result);
+            }
+        }
+        throw new IllegalStateException("Photos task result has no details");
     }
 
     private static boolean hasField(Class<?> type, String name) {

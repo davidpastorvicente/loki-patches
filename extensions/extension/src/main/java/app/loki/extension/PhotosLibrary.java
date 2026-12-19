@@ -117,7 +117,7 @@ public final class PhotosLibrary {
                 (write ? SQLiteDatabase.OPEN_READWRITE : SQLiteDatabase.OPEN_READONLY) | SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING);
     }
 
-    private static Set<String> columns(SQLiteDatabase db, String table) {
+    static Set<String> columns(SQLiteDatabase db, String table) {
         Set<String> out = new HashSet<>();
         try (Cursor c = db.rawQuery("PRAGMA table_info(" + table + ")", null)) {
             int name = c.getColumnIndex("name");
@@ -207,10 +207,12 @@ public final class PhotosLibrary {
         /** Google's id for the cloud copy (remote_media.media_key); null when unknown. */
         public String mediaKey;
         public String mime;
+        /** Null if the Photos metadata could not be read. */
+        public PhotosCarry.Metadata metadata;
 
         /**
-         * The item through Photos' own media provider - what Photos hands to other apps when you share a backed-up
-         * photo. With "REQUIRE_ORIGINAL_BYTES" Photos downloads Google's exact original; "SMALL" is a thumbnail.
+         * The item through Photos' own media provider. "REQUIRE_ORIGINAL_BYTES" asks for the original,
+         * but Photos can still return a smaller video stream. "SMALL" is a thumbnail.
          * Format (MediaContentIdentifier): account / type / mediakey:/KEY / size / NONE / mime / random.
          */
         public Uri cloudUri(Context context, String size) {
@@ -236,6 +238,8 @@ public final class PhotosLibrary {
 
     /** A thumbnail from Google through Photos' provider; gives up after 8 seconds so a page never waits on it. */
     private static Bitmap cloudThumb(Context context, Item item) {
+        // Opening a video with SMALL streams a low-resolution MP4, not a bitmap thumbnail.
+        if (item.video) return null;
         java.util.concurrent.Future<Bitmap> job = CLOUD_THUMBS.submit(() -> {
             try (java.io.InputStream in = context.getContentResolver().openInputStream(item.cloudUri(context, "SMALL"))) {
                 android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
@@ -592,6 +596,7 @@ public final class PhotosLibrary {
         Uri uri;
         String mediaKey;
         String mime;
+        PhotosCarry.Metadata metadata;
     }
 
     public static Audit audit(Context context) {
@@ -623,6 +628,7 @@ public final class PhotosLibrary {
                     }
                     String where = remote.contains("trash_timestamp") ? " WHERE (trash_timestamp IS NULL OR trash_timestamp = 0)" : "";
                     // One row per photo or video: the same content can appear more than once (copies, shared albums).
+                    int start = raws.size();
                     try (Cursor c = sql.rawQuery("SELECT dedup_key, MAX(capture_timestamp), MAX(COALESCE("
                             + (remote.contains("quota_charged_bytes") ? "quota_charged_bytes" : "0") + ", 0)), MAX("
                             + (remote.contains("mime_type") ? "mime_type" : "''") + "), MAX("
@@ -647,6 +653,15 @@ public final class PhotosLibrary {
                             }
                             raws.add(raw);
                         }
+                    }
+                    try {
+                        Map<String, PhotosCarry.Metadata> metadata = PhotosCarry.read(sql, null);
+                        for (int i = start; i < raws.size(); i++) {
+                            Raw raw = raws.get(i);
+                            if (raw.charged > 0) raw.metadata = metadata.get(raw.dedup);
+                        }
+                    } catch (RuntimeException error) {
+                        LokiLog.debug("photos storage audit: favorites and albums unavailable: " + error);
                     }
                 }
             }
@@ -704,6 +719,7 @@ public final class PhotosLibrary {
                     item.uri = here ? raw.uri : null;
                     item.mediaKey = raw.mediaKey;
                     item.mime = raw.mime;
+                    item.metadata = raw.metadata;
                     item.name = here && raw.local.name != null ? raw.local.name
                             : (raw.video ? "VID_" : "IMG_") + new java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT)
                             .format(new java.util.Date(raw.time)) + extension(raw.mime, raw.video);

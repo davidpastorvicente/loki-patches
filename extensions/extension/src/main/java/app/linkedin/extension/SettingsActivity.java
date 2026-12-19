@@ -2203,16 +2203,57 @@ public class SettingsActivity extends Activity {
         }
     }
 
+    private void choosePickAlbum(Map<String, String> albums) {
+        if (albums.isEmpty()) {
+            toast("No albums found in the charged items");
+            return;
+        }
+        List<String> keys = new ArrayList<>(albums.keySet());
+        java.util.Collections.sort(keys, (a, b) -> albums.get(a).compareToIgnoreCase(albums.get(b)));
+        String[] names = new String[keys.size() + 1];
+        names[0] = tr("All albums");
+        Map<String, Integer> counts = new HashMap<>();
+        for (String title : albums.values()) {
+            Integer count = counts.get(title);
+            counts.put(title, count == null ? 1 : count + 1);
+        }
+        Map<String, Integer> numbers = new HashMap<>();
+        for (int i = 0; i < keys.size(); i++) {
+            String title = albums.get(keys.get(i));
+            Integer previous = numbers.get(title);
+            int number = previous == null ? 1 : previous + 1;
+            numbers.put(title, number);
+            names[i + 1] = counts.get(title) == 1 ? title : title + " (" + number + ")";
+        }
+        tinted(ask("Choose album").setSingleChoiceItems(names, keys.indexOf(pickAlbum) + 1, (dialog, choice) -> {
+            pickAlbum = choice == 0 ? null : keys.get(choice - 1);
+            pickInAlbum = false;
+            pickShown = 30;
+            dialog.dismiss();
+            refresh();
+        }).show());
+    }
+
+    private void exportAlbumDiagnostics(List<app.loki.extension.PhotosLibrary.Item> items) {
+        new Thread(() -> {
+            String report = app.loki.extension.PhotosCarry.diagnostics(this, items);
+            String saved = app.loki.extension.ReportFiles.save(this, "Google Photos Album Diagnostics", "loki-album-check", report);
+            runOnUiThread(() -> toast(saved == null ? "Couldn't save album diagnostics" : f("Report saved to %1$s", saved)));
+        }, "loki-album-diagnostics").start();
+    }
+
     private final java.util.Set<String> thumbTried = new java.util.HashSet<>();
 
     private void confirmFreeMove(List<app.loki.extension.PhotosLibrary.Item> items, long bytes) {
         List<app.loki.extension.PhotosLibrary.Item> picked = new ArrayList<>();
         for (app.loki.extension.PhotosLibrary.Item item : items) if (freePicked.contains(item.dedupKey)) picked.add(item);
         ask("Make " + picked.size() + " free?")
-                .setMessage(tr("The first photo goes alone as a test. If Google does not store its new copy free, "
-                        + "everything stops and nothing is deleted.\n\n"
-                        + "Not kept on the new copy: albums, favourite, description and people tags.\n\n"
-                        + "When done, empty Trash in Photos to get " + app.loki.extension.PhotosLibrary.size(bytes) + " back."))
+                .setMessage(tr("If Google charges for a new copy, Loki stops the batch and keeps that original.\n\n"
+                        + "Loki checks capture time, photo and video resolution, favourites and album memberships before moving an original to Trash. "
+                        + "If it cannot verify them, it keeps the original. Items in sharing-only collections are skipped. "
+                        + "Descriptions and people tags are not copied.\n\n"
+                        + "Originals moved to Trash remain recoverable until they are permanently deleted. Estimated storage: "
+                        + app.loki.extension.PhotosLibrary.size(bytes) + "."))
                 .setPositiveButton(tr("Start"), (d, w) -> {
                     int added = app.loki.extension.PhotosFreeMove.add(this, picked);
                     freePicked.clear();
