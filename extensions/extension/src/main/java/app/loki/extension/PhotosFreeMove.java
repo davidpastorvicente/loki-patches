@@ -52,7 +52,7 @@ public final class PhotosFreeMove {
     private static final long INDEX_WAIT = 3 * 60_000L, SETTLE = 2 * 60_000L, UPLOAD_WAIT = 6 * 3600_000L, POLL = 5_000L;
 
     public static final int QUEUED = 0, COPIED = 1, INDEXED = 2, UPLOADING = 3, FREE = 4, DONE = 5, FAILED = 6;
-    /** Items in flight at once: bounds the copies on the phone; one Back up now and one Trash call per batch. */
+    /** Maximum items in flight at once, to bound the number of copies on the phone. */
     static final int BATCH = 50;
 
     private static final String[] STEP = {"Waiting", "Copied", "Indexed by Photos", "Uploading", "Free copy confirmed",
@@ -361,35 +361,30 @@ public final class PhotosFreeMove {
                     halt(context, why);
                     return;
                 }
-                List<Job> open = new ArrayList<>();
-                boolean provenFree;
+                List<Job> active = new ArrayList<>();
+                Job next = null;
+                boolean provenFree = false;
                 synchronized (LOCK) {
-                    provenFree = false;
                     for (Job j : jobs) {
                         if (j.state >= FREE && j.state != FAILED) provenFree = true;
-                        if (j.state < DONE) open.add(j);
+                        if (j.state == QUEUED && next == null) next = j;
+                        if (j.state > QUEUED && j.state < DONE) active.add(j);
                     }
                 }
                 boolean phoneFiles = finishPhoneFiles(context);
-                if (open.isEmpty()) {
+                if (active.isEmpty() && next == null) {
                     if (!phoneFiles) return;
                     sleep(30_000L);
                     continue;
                 }
-                // Until one copy is confirmed free, only the first item moves; then BATCH at a time.
-                List<Job> active = new ArrayList<>();
-                if (!provenFree) {
-                    active.add(open.get(0));
-                } else {
-                    for (Job j : open) if (j.state > QUEUED) active.add(j);
-                    for (Job j : open) {
-                        if (active.size() >= BATCH) break;
-                        if (j.state == QUEUED) active.add(j);
-                    }
+                // Resume an in-flight item before starting another when quota is still unproven.
+                boolean deferred = !provenFree && active.size() > 1;
+                if (deferred) {
+                    active = java.util.Collections.singletonList(active.get(0));
                 }
                 boolean waiting = false;
                 for (Job j : active) {
-                    if (stop) return;
+                    if (stop) break;
                     j.readyToTrash = false;
                     if (!advance(context, j)) waiting = true;
                     if (!halted.isEmpty()) {
@@ -399,12 +394,28 @@ public final class PhotosFreeMove {
                         return;
                     }
                 }
-                if (uploadBatch(context, active)) waiting = true;
-                trashBatch(context, active);
+                if (!stop) trashBatch(context, active);
+                int inFlight = 0;
+                boolean awaitingUpload = false;
+                for (Job j : active) {
+                    if (j.state < DONE) inFlight++;
+                    if (j.state == COPIED || j.state == INDEXED) awaitingUpload = true;
+                    if (j.state == FREE || j.state == DONE) provenFree = true;
+                }
+                // Hand the staged file to Photos before downloading another. Its upload and quota
+                // settle time can then overlap the next download without staging the whole queue.
+                boolean prepareNext = !stop && next != null && !awaitingUpload
+                        && (provenFree || !deferred) && inFlight < (provenFree ? BATCH : 1);
                 synchronized (LOCK) {
                     save(context);
                 }
-                if (waiting) sleep(POLL);
+                if (prepareNext && !stop) {
+                    advance(context, next);
+                    synchronized (LOCK) {
+                        save(context);
+                    }
+                }
+                if (waiting && !prepareNext) sleep(POLL);
             }
         } catch (Throwable error) {
             LokiLog.error(context, "photos free move", error);
@@ -438,7 +449,7 @@ public final class PhotosFreeMove {
                     PhotosCarry.checkOriginal(context, j.account, j.dedupKey);
                     copy(context, j);
                     j.state = COPIED;
-                    j.since = now;
+                    j.since = System.currentTimeMillis();
                     j.note = "";
                     return true;
                 case COPIED: {
@@ -454,10 +465,10 @@ public final class PhotosFreeMove {
                     j.copyKey = key;
                     j.state = INDEXED;
                     j.since = now;
-                    return true;
+                    return startUpload(context, j, now);
                 }
                 case INDEXED:
-                    return false; // uploadBatch starts Photos' Back up now for the whole batch
+                    return startUpload(context, j, now);
                 case UPLOADING: {
                     CloudCopy cloud = uploadedCopy(context, j);
                     if (cloud == null) {
@@ -608,33 +619,18 @@ public final class PhotosFreeMove {
         return false;
     }
 
-    /** One Back up now per account for every item of the batch that Photos has indexed. Returns true if waiting. */
-    private static boolean uploadBatch(Context context, List<Job> active) {
-        java.util.Map<Integer, List<Job>> byAccount = new java.util.HashMap<>();
-        for (Job j : active) {
-            if (j.state != INDEXED) continue;
-            List<Job> list = byAccount.get(j.account);
-            if (list == null) byAccount.put(j.account, list = new ArrayList<>());
-            list.add(j);
+    private static boolean startUpload(Context context, Job job, long now) {
+        if (stop) return false;
+        int started = PhotosInternals.backUpNow(context, job.account, java.util.Collections.singletonList(job.copyKey));
+        if (started > 0) {
+            job.state = UPLOADING;
+            job.since = System.currentTimeMillis();
+        } else if (now - job.since > INDEX_WAIT) {
+            fail(job, PhotosInternals.lastError);
+        } else {
+            return false;
         }
-        long now = System.currentTimeMillis();
-        boolean waiting = false;
-        for (java.util.Map.Entry<Integer, List<Job>> e : byAccount.entrySet()) {
-            List<String> keys = new ArrayList<>();
-            for (Job j : e.getValue()) keys.add(j.copyKey);
-            int n = PhotosInternals.backUpNow(context, e.getKey(), keys);
-            for (Job j : e.getValue()) {
-                if (n >= 1) {
-                    j.state = UPLOADING;
-                    j.since = now;
-                } else {
-                    waiting = true;
-                    if (now - j.since > INDEX_WAIT) fail(j, PhotosInternals.lastError);
-                }
-            }
-            LokiLog.debug("photos free move: back up now for " + keys.size() + " -> " + n);
-        }
-        return waiting;
+        return true;
     }
 
     /** One Move to trash per account for every item whose free copy passed both checks. */
@@ -857,6 +853,7 @@ public final class PhotosFreeMove {
             if (!PhotosDedupBreaker.tag(stage, "loki-free:" + j.dedupKey)) {
                 throw new IOException("This file type cannot be tagged, so Google would match the old copy");
             }
+            if (stop) throw new IOException("Stopped");
             j.copyUri = publish(context, stage, j);
         } finally {
             stage.delete();
