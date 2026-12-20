@@ -1013,6 +1013,16 @@ public final class PhotosFreeMove {
                     throw new IOException("Could not read the photo resolution from the file; original kept");
                 }
                 verifyStagedResolution(j, bounds.outWidth, bounds.outHeight);
+                if (bounds.outMimeType != null && bounds.outMimeType.startsWith("image/")) j.mime = bounds.outMimeType;
+                String filename = j.name == null ? "" : j.name.toLowerCase(Locale.ROOT);
+                if (filename.endsWith(".heic") || filename.endsWith(".heif")) {
+                    if (!"image/heic".equals(bounds.outMimeType) && !"image/heif".equals(bounds.outMimeType)) {
+                        throw new IOException("Expected a HEIC or HEIF photo but downloaded " + bounds.outMimeType
+                                + "; nothing uploaded, original kept");
+                    }
+                    // Android's MIME map distinguishes these extensions, even when its decoder doesn't.
+                    j.mime = filename.endsWith(".heic") ? "image/heic" : "image/heif";
+                }
                 if ("image/jpeg".equals(bounds.outMimeType)) {
                     PhotosCaptureDates.writeJpegCaptureTime(stage, j.sourceWall, j.sourceUtc);
                 }
@@ -1102,14 +1112,13 @@ public final class PhotosFreeMove {
         Uri uri = resolver.insert(collection, values);
         if (uri == null) throw new IOException("Android refused to create the copy in " + FOLDER);
         try {
-            if (!hasStagedName(resolver, uri, name)) {
+            String stagedName = stagedName(resolver, uri);
+            if (!name.equals(stagedName)) {
                 // A previous attempt or a different item may already use this name in the staging folder.
                 if (resolver.delete(uri, null, null) != 1) throw new IOException("Could not remove the pending copy");
                 values.put(MediaStore.MediaColumns.RELATIVE_PATH, FOLDER + "/" + java.util.UUID.randomUUID());
                 uri = resolver.insert(collection, values);
-                if (uri == null || !hasStagedName(resolver, uri, name)) {
-                    throw new IOException("Android could not keep the filename " + name + "; nothing uploaded, original kept");
-                }
+                requireStagedName(resolver, uri, name, j.mime);
             }
             try (OutputStream out = resolver.openOutputStream(uri); InputStream in = new FileInputStream(stage)) {
                 if (out == null) throw new IOException("Could not write the copy");
@@ -1124,6 +1133,8 @@ public final class PhotosFreeMove {
             values.clear();
             values.put(MediaStore.MediaColumns.IS_PENDING, 0);
             if (resolver.update(uri, values, null, null) != 1) throw new IOException("Android could not publish the copy");
+            // Publishing can rename a pending file when its final path is already taken.
+            requireStagedName(resolver, uri, name, j.mime);
             return uri.toString();
         } catch (Exception e) {
             if (uri != null) resolver.delete(uri, null, null);
@@ -1131,9 +1142,17 @@ public final class PhotosFreeMove {
         }
     }
 
-    private static boolean hasStagedName(ContentResolver resolver, Uri uri, String name) {
+    private static void requireStagedName(ContentResolver resolver, Uri uri, String name, String mime) throws IOException {
+        String actual = uri == null ? null : stagedName(resolver, uri);
+        if (!name.equals(actual)) {
+            throw new IOException("Android could not keep the filename " + name + " (" + mime + "; returned "
+                    + (actual == null ? "no filename" : actual) + "); nothing uploaded, original kept");
+        }
+    }
+
+    private static String stagedName(ContentResolver resolver, Uri uri) {
         try (Cursor cursor = resolver.query(uri, new String[]{MediaStore.MediaColumns.DISPLAY_NAME}, null, null, null)) {
-            return cursor != null && cursor.moveToFirst() && name.equals(cursor.getString(0));
+            return cursor != null && cursor.moveToFirst() ? cursor.getString(0) : null;
         }
     }
 
