@@ -720,9 +720,13 @@ public final class PhotosLibrary {
                     item.mediaKey = raw.mediaKey;
                     item.mime = raw.mime;
                     item.metadata = raw.metadata;
-                    item.name = here && raw.local.name != null ? raw.local.name
-                            : (raw.video ? "VID_" : "IMG_") + new java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT)
-                            .format(new java.util.Date(raw.time)) + extension(raw.mime, raw.video);
+                    String name = raw.metadata == null ? null : raw.metadata.filename;
+                    if (name == null && here) name = raw.local.name;
+                    if (name == null) {
+                        name = (raw.video ? "VID_" : "IMG_") + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT)
+                                .format(new Date(raw.time)) + extension(raw.mime, raw.video);
+                    }
+                    item.name = name;
                     charged.add(item);
                 }
             }

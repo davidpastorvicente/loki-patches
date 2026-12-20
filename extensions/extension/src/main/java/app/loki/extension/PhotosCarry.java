@@ -45,6 +45,7 @@ public final class PhotosCarry {
         public boolean favorite;
         private String mediaKey;
         private String remoteKey;
+        String filename;
         private long cloudVersion;
         private boolean incompleteAlbums;
         private int unresolvedSources;
@@ -115,12 +116,13 @@ public final class PhotosCarry {
         String remoteKey = remote.contains("remote_media_key")
                 ? "COALESCE(NULLIF(r.remote_media_key, ''), r.media_key)" : "r.media_key";
         String version = remote.contains("version") ? "r.version" : "0";
+        String filename = remote.contains("filename") ? "CASE WHEN TRIM(r.filename) <> '' THEN r.filename END" : "NULL";
         String where = key != null ? " AND r.dedup_key = ?" : "";
         String[] args = key == null ? null : new String[]{key};
         Map<String, Metadata> byMediaKey = new HashMap<>();
         // The canonical cloud item is preferred to an album representation when targeting a write.
         try (Cursor c = db.rawQuery("SELECT r.dedup_key, r.media_key, " + remoteKey + ", r.collection_id, "
-                + favorite + ", " + version + " FROM remote_media r LEFT JOIN media m ON m.dedup_key = r.dedup_key"
+                + favorite + ", " + version + ", " + filename + " FROM remote_media r LEFT JOIN media m ON m.dedup_key = r.dedup_key"
                 + " WHERE r.state = 0 AND COALESCE(r.trash_timestamp, 0) = 0" + where
                 + " ORDER BY " + canonical + "(NULLIF(r.collection_id, '') IS NULL) DESC, r._id ASC", args)) {
             while (c.moveToNext()) {
@@ -135,6 +137,7 @@ public final class PhotosCarry {
                     item.remoteKey = c.getString(2);
                     item.cloudVersion = c.getLong(5);
                 }
+                if (item.filename == null) item.filename = c.getString(6);
                 item.favorite |= c.getInt(4) != 0;
                 putAlbum(item, collectionsByKey, c.getString(3), REMOTE);
                 byMediaKey.put(c.getString(1), item);
@@ -204,13 +207,14 @@ public final class PhotosCarry {
         }
     }
 
-    static void checkOriginal(Context context, int account, String original) {
+    static String checkOriginal(Context context, int account, String original) {
         try (SQLiteDatabase db = PhotosFreeMove.open(context, account)) {
             Metadata source = requireItem(db, original);
             if (source.incompleteAlbums) throw new IllegalStateException("Some original album memberships could not be resolved");
             for (Album album : source.albums.values()) {
                 if (!album.regular) throw new IllegalStateException("Original is in an item share or special collection; original kept");
             }
+            return source.filename;
         }
     }
 

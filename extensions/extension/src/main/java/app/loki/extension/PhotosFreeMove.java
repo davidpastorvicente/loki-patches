@@ -495,7 +495,8 @@ public final class PhotosFreeMove {
         prepared.mime = job.mime;
         try {
             checkCopyRunning();
-            PhotosCarry.checkOriginal(context, prepared.account, prepared.dedupKey);
+            String filename = PhotosCarry.checkOriginal(context, prepared.account, prepared.dedupKey);
+            if (filename != null) prepared.name = filename;
             copy(context, prepared);
             return new CopyResult(job, prepared, null);
         } catch (Throwable error) {
@@ -511,6 +512,7 @@ public final class PhotosFreeMove {
             Job job = result.job;
             Job prepared = result.prepared;
             if (prepared != null) {
+                job.name = prepared.name;
                 job.sourceUtc = prepared.sourceUtc;
                 job.sourceWall = prepared.sourceWall;
                 job.sourceWidth = prepared.sourceWidth;
@@ -1045,6 +1047,15 @@ public final class PhotosFreeMove {
         Uri uri = resolver.insert(collection, values);
         if (uri == null) throw new IOException("Android refused to create the copy in " + FOLDER);
         try {
+            if (!hasStagedName(resolver, uri, name)) {
+                // A previous attempt or a different item may already use this name in the staging folder.
+                if (resolver.delete(uri, null, null) != 1) throw new IOException("Could not remove the pending copy");
+                values.put(MediaStore.MediaColumns.RELATIVE_PATH, FOLDER + "/" + java.util.UUID.randomUUID());
+                uri = resolver.insert(collection, values);
+                if (uri == null || !hasStagedName(resolver, uri, name)) {
+                    throw new IOException("Android could not keep the filename " + name + "; nothing uploaded, original kept");
+                }
+            }
             try (OutputStream out = resolver.openOutputStream(uri); InputStream in = new FileInputStream(stage)) {
                 if (out == null) throw new IOException("Could not write the copy");
                 byte[] buffer = new byte[1 << 18];
@@ -1057,11 +1068,17 @@ public final class PhotosFreeMove {
             checkCopyRunning();
             values.clear();
             values.put(MediaStore.MediaColumns.IS_PENDING, 0);
-            resolver.update(uri, values, null, null);
+            if (resolver.update(uri, values, null, null) != 1) throw new IOException("Android could not publish the copy");
             return uri.toString();
         } catch (Exception e) {
-            resolver.delete(uri, null, null);
+            if (uri != null) resolver.delete(uri, null, null);
             throw e;
+        }
+    }
+
+    private static boolean hasStagedName(ContentResolver resolver, Uri uri, String name) {
+        try (Cursor cursor = resolver.query(uri, new String[]{MediaStore.MediaColumns.DISPLAY_NAME}, null, null, null)) {
+            return cursor != null && cursor.moveToFirst() && name.equals(cursor.getString(0));
         }
     }
 
