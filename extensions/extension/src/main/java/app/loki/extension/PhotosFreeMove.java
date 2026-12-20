@@ -1147,8 +1147,7 @@ public final class PhotosFreeMove {
                 }
                 j.photoResolutionChecked = true;
             }
-            // Preserve Google's exported still bytes, including any HDR gain map.
-            if (!j.exportedStill && !PhotosDedupBreaker.tag(still, "loki-free:" + j.dedupKey)) {
+            if (!PhotosDedupBreaker.tag(still, "loki-free:" + j.dedupKey)) {
                 throw new IOException("This file type cannot be tagged, so Google would match the old copy");
             }
             checkCopyRunning();
