@@ -40,7 +40,7 @@ For photos and videos, Loki also checks that the original local capture time and
 
 Loki compares the locations shown in the cloud records, including estimates from Google Photos. If the copy is missing the location or shows a different one, Loki keeps the original and reports the two locations. Correct the location on the existing free copy before using **Retry stopped**.
 
-Loki uses the filename stored by Google Photos when available. If it has no stored filename and no local filename to use, it generates a name from the capture date. If another staged file has the same name, Loki uses a separate folder so Android does not add a suffix.
+Loki uses the filename stored by Google Photos when available. If it has no stored filename and no local filename to use, it generates a name from the capture date. If another staged file has the same name, Loki uses a separate folder so Android does not add a suffix. Loki removes these temporary folders once they are empty, including after a failed attempt, and checks for leftovers when **Backup & storage** opens after an app restart.
 
 For cloud-only HEIC and HEIF photos on Photos `8.4.0.1038368332`, **Make free** and **Retry stopped** use the app's original-file download request and prefer an available HEIC or HEIF still. If Google only provides a JPEG, Loki uses the `.jpg` filename and adds a comment to distinguish the copy without re-encoding the image or its HDR gain map. Before moving the original to Trash, Loki also checks that the still's filename and exact resolution match and that any known Ultra HDR gain map is retained. The separate motion video of a Live Photo is not uploaded; it stays with the original in Trash.
 

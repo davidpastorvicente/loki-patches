@@ -13,7 +13,11 @@ import android.database.sqlite.SQLiteDatabase;
 import android.graphics.BitmapFactory;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
+import android.os.Environment;
 import android.provider.MediaStore;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -27,12 +31,15 @@ import java.io.OutputStream;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -56,6 +63,8 @@ public final class PhotosFreeMove {
     }
 
     public static final String FOLDER = "Pictures/Loki free copies";
+    private static final Pattern COLLISION_FOLDER = Pattern.compile("[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}");
+    private static final Set<String> STAGING_FOLDERS = new HashSet<>(); // guarded by itself
     /** On (default): a photo that was on the phone stays on it, as the free copy, in its old folder under its old name. */
     public static final String KEEP = "photos_free_keep";
     private static final long INDEX_WAIT = 3 * 60_000L, SETTLE = 2 * 60_000L, UPLOAD_WAIT = 6 * 3600_000L, POLL = 5_000L;
@@ -397,6 +406,7 @@ public final class PhotosFreeMove {
                 relocateEarlier(context.getApplicationContext());
             } catch (Throwable ignored) {
             }
+            pruneCollisionFolders();
         }
         Context app = context.getApplicationContext();
         synchronized (LOCK) {
@@ -1097,6 +1107,7 @@ public final class PhotosFreeMove {
             values.put(MediaStore.MediaColumns.RELATIVE_PATH, where);
             if (j.origName != null) values.put(MediaStore.MediaColumns.DISPLAY_NAME, j.origName);
             context.getContentResolver().update(Uri.parse(j.copyUri), values, null, null);
+            pruneCollisionFolders();
             j.note = j.note + " \u00b7 now in " + where.replaceAll("/$", "");
         } catch (Throwable error) {
             j.note = j.note + " \u00b7 copy stays in " + FOLDER;
@@ -1128,6 +1139,37 @@ public final class PhotosFreeMove {
             context.getContentResolver().delete(Uri.parse(j.copyUri), null, null);
         } catch (Throwable error) {
             LokiLog.note("photos free move: could not remove the phone copy: " + error);
+        } finally {
+            pruneCollisionFolders();
+        }
+    }
+
+    private static void pruneCollisionFolders() {
+        synchronized (STAGING_FOLDERS) {
+            File root = new File(Environment.getExternalStorageDirectory(), FOLDER);
+            try {
+                if (!OsConstants.S_ISDIR(Os.lstat(root.getPath()).st_mode)) return;
+                String[] names = root.list();
+                if (names == null) return;
+                for (String name : names) {
+                    if (!COLLISION_FOLDER.matcher(name).matches() || STAGING_FOLDERS.contains(name)) continue;
+                    try {
+                        File folder = new File(root, name);
+                        if (!OsConstants.S_ISDIR(Os.lstat(folder.getPath()).st_mode)) continue;
+                        // The trailing slash requires a directory. Android refuses the removal if it has any contents.
+                        Os.remove(folder.getPath() + "/");
+                    } catch (ErrnoException error) {
+                        if (error.errno != OsConstants.ENOTEMPTY && error.errno != OsConstants.EEXIST
+                                && error.errno != OsConstants.ENOENT && error.errno != OsConstants.ENOTDIR) {
+                            LokiLog.note("photos free move: could not remove a staging folder: " + error);
+                        }
+                    }
+                }
+            } catch (ErrnoException error) {
+                if (error.errno != OsConstants.ENOENT) LokiLog.note("photos free move: could not clean staging folders: " + error);
+            } catch (SecurityException error) {
+                LokiLog.note("photos free move: could not clean staging folders: " + error);
+            }
         }
     }
 
@@ -1390,12 +1432,19 @@ public final class PhotosFreeMove {
         ContentResolver resolver = context.getContentResolver();
         Uri uri = resolver.insert(collection, values);
         if (uri == null) throw new IOException("Android refused to create the copy in " + FOLDER);
+        String collisionFolder = null;
         try {
             String stagedName = stagedName(resolver, uri);
             if (!name.equals(stagedName)) {
                 // A previous attempt or a different item may already use this name in the staging folder.
                 if (resolver.delete(uri, null, null) != 1) throw new IOException("Could not remove the pending copy");
-                values.put(MediaStore.MediaColumns.RELATIVE_PATH, FOLDER + "/" + java.util.UUID.randomUUID());
+                uri = null;
+                collisionFolder = UUID.randomUUID().toString();
+                // The directory can exist before MediaStore writes the pending file.
+                synchronized (STAGING_FOLDERS) {
+                    STAGING_FOLDERS.add(collisionFolder);
+                }
+                values.put(MediaStore.MediaColumns.RELATIVE_PATH, FOLDER + "/" + collisionFolder);
                 uri = resolver.insert(collection, values);
                 requireStagedName(resolver, uri, name, j.mime);
             }
@@ -1416,8 +1465,21 @@ public final class PhotosFreeMove {
             requireStagedName(resolver, uri, name, j.mime);
             return uri.toString();
         } catch (Exception e) {
-            if (uri != null) resolver.delete(uri, null, null);
+            if (uri != null) {
+                try {
+                    resolver.delete(uri, null, null);
+                } catch (RuntimeException error) {
+                    e.addSuppressed(error);
+                }
+            }
             throw e;
+        } finally {
+            if (collisionFolder != null) {
+                synchronized (STAGING_FOLDERS) {
+                    STAGING_FOLDERS.remove(collisionFolder);
+                }
+                pruneCollisionFolders();
+            }
         }
     }
 
