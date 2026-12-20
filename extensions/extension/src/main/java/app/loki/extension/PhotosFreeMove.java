@@ -29,6 +29,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -680,6 +681,7 @@ public final class PhotosFreeMove {
                     }
                     if (!preserveMetadata(context, j, now)) return j.state == FAILED;
                     if (!preserveDescription(context, j, now)) return j.state == FAILED;
+                    if (!checkCloudLocation(context, j, now)) return j.state == FAILED;
                     j.readyToTrash = true;
                     return false; // trashBatch moves the old Google copies to Trash together
                 }
@@ -741,6 +743,47 @@ public final class PhotosFreeMove {
             job.note = "Waiting to verify " + check + " on the free copy";
         }
         return false;
+    }
+
+    private static boolean checkCloudLocation(Context context, Job job, long now) {
+        CloudLocation expected;
+        CloudLocation actual;
+        try (SQLiteDatabase db = open(context, job.account)) {
+            Set<String> columns = PhotosLibrary.columns(db, "remote_media");
+            if (!columns.contains("latitude") || !columns.contains("longitude")
+                    || !columns.contains("inferred_latitude") || !columns.contains("inferred_longitude")) {
+                fail(job, "Google Photos location data is unavailable; original kept");
+                return false;
+            }
+            expected = cloudLocation(db, columns, job.dedupKey);
+            actual = cloudLocation(db, columns, job.copyKey);
+        }
+        if (expected == null ? actual == null : expected.matches(actual)) return true;
+        if (now - job.since >= SETTLE + INDEX_WAIT) {
+            fail(job, "Location differs: original " + (expected == null ? "has no location" : expected)
+                    + "; copy " + (actual == null ? "has no location" : actual) + "; original kept");
+        } else {
+            job.note = "Waiting to verify the location on the free copy";
+        }
+        return false;
+    }
+
+    private static CloudLocation cloudLocation(SQLiteDatabase db, Set<String> columns, String key) {
+        String alive = columns.contains("trash_timestamp") ? " AND COALESCE(trash_timestamp, 0) = 0" : "";
+        String canonical = columns.contains("is_canonical") ? "is_canonical DESC, " : "";
+        CloudLocation estimate = null;
+        try (Cursor cursor = db.rawQuery("SELECT latitude, longitude, inferred_latitude, inferred_longitude"
+                + " FROM remote_media WHERE dedup_key = ? AND state = 0" + alive
+                + " ORDER BY " + canonical + "(NULLIF(collection_id, '') IS NULL) DESC, _id ASC", new String[]{key})) {
+            if (!cursor.moveToFirst()) throw new IllegalStateException("Could not read the cloud location; original kept");
+            // An album representation can supply the coordinates when the canonical row has none.
+            do {
+                CloudLocation coordinates = CloudLocation.read(cursor, 0, 1);
+                if (coordinates != null) return coordinates;
+                if (estimate == null) estimate = CloudLocation.read(cursor, 2, 3);
+            } while (cursor.moveToNext());
+        }
+        return estimate;
     }
 
     private static boolean preserveCaptureTime(Context context, Job job, CloudCopy old, CloudCopy copy, long now) {
@@ -1439,6 +1482,34 @@ public final class PhotosFreeMove {
             this.motionPhoto = motionPhoto;
             this.filename = filename;
             this.hasHdrGainMap = hasHdrGainMap;
+        }
+    }
+
+    private static final class CloudLocation {
+        final double latitude;
+        final double longitude;
+
+        CloudLocation(double latitude, double longitude) {
+            this.latitude = latitude;
+            this.longitude = longitude;
+        }
+
+        static CloudLocation read(Cursor cursor, int latitude, int longitude) {
+            if (cursor.isNull(latitude) || cursor.isNull(longitude)) return null;
+            double lat = cursor.getDouble(latitude);
+            double lng = cursor.getDouble(longitude);
+            if (!(Math.abs(lat) <= 90 && Math.abs(lng) <= 180) || (lat == 0 && lng == 0)) return null;
+            return new CloudLocation(lat, lng);
+        }
+
+        boolean matches(CloudLocation other) {
+            // Same tolerance as Photos' coordinate comparison, allowing for rounding in sync.
+            return other != null && Math.abs(latitude - other.latitude) <= 0.000001
+                    && Math.abs(longitude - other.longitude) <= 0.000001;
+        }
+
+        @Override public String toString() {
+            return String.format(Locale.ROOT, "%.7f, %.7f", latitude, longitude);
         }
     }
 
