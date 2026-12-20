@@ -625,14 +625,12 @@ public final class PhotosFreeMove {
                 case INDEXED:
                     return startUpload(context, j, now);
                 case UPLOADING: {
-                    CloudCopy cloud = uploadedCopy(context, j);
+                    CloudCopy cloud = checkUploadProgress(context, j, now);
                     if (cloud == null) {
-                        if (now - j.since > UPLOAD_WAIT) {
-                            fail(j, "Could not confirm the upload in Photos after 6 hours; original kept");
-                        } else {
-                            j.note = "Waiting for Google Photos to confirm the backup on this phone";
+                        if (j.state != FAILED && now - j.since > UPLOAD_WAIT) {
+                            fail(j, "Could not confirm the upload in Photos after 6 hours: " + j.note + "; original kept");
                         }
-                        return false;
+                        return j.state == FAILED;
                     }
                     if (cloud.chargedBytes > 0) {
                         fail(j, "Google charged the new copy too (" + PhotosLibrary.size(cloud.chargedBytes) + ")");
@@ -692,6 +690,30 @@ public final class PhotosFreeMove {
             fail(j, PhotosInternals.root(error));
             return true;
         }
+    }
+
+    private static CloudCopy checkUploadProgress(Context context, Job job, long now) {
+        job.note = "Upload requested; waiting for Google Photos to report its status";
+        try (SQLiteDatabase db = open(context, job.account)) {
+            CloudCopy copy = uploadedCopy(db, job);
+            if (copy != null) return copy;
+            String indexed = indexedKey(db, job);
+            if (job.dedupKey.equals(indexed)) {
+                if (job.exportedStill) discardStagedStill(context, job);
+                fail(job, "Google Photos matched the upload to the original instead of creating a new copy; original kept");
+                return null;
+            }
+            PhotosLibrary.UploadProgress progress = PhotosLibrary.uploadProgress(db, indexed == null ? job.copyKey : indexed, now);
+            if (progress != null) {
+                // A manual retry can briefly retain the previous attempt's status in Photos' database.
+                if (!progress.failed) job.note = progress.note;
+                else if (now - job.since >= SETTLE) fail(job, progress.note + "; original kept");
+                else job.note = "Waiting for Google Photos to update the retry status";
+            }
+        } catch (RuntimeException ignored) {
+            // The Photos database can be briefly busy during backup. Try reading it again next pass.
+        }
+        return null;
     }
 
     private static boolean checkCloudResolution(Job job, int width, int height, CloudCopy copy, long now) {

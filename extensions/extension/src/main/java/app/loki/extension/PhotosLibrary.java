@@ -80,6 +80,42 @@ public final class PhotosLibrary {
         }
     }
 
+    static final class UploadProgress {
+        final String note;
+        final boolean failed;
+
+        UploadProgress(String note, boolean failed) {
+            this.note = note;
+            this.failed = failed;
+        }
+    }
+
+    /** Photos' own backup status for an already indexed copy, independent of the cloud library cache. */
+    static UploadProgress uploadProgress(SQLiteDatabase db, String key, long now) {
+        if (key == null) return null;
+        Set<String> available = columns(db, "backup_item_status");
+        if (!available.contains("dedup_key") || !available.contains("state")) return null;
+        String failure = available.contains("permanent_failure_reason") ? "permanent_failure_reason" : "0";
+        String retry = available.contains("next_attempt_timestamp") ? "next_attempt_timestamp" : "0";
+        String attempts = available.contains("upload_attempt_count") ? "upload_attempt_count" : "0";
+        String unlocked = available.contains("in_locked_folder") ? " AND in_locked_folder = 0" : "";
+        try (Cursor c = db.rawQuery("SELECT state, " + failure + ", " + retry + ", " + attempts
+                + " FROM backup_item_status WHERE dedup_key = ?" + unlocked + " LIMIT 1", new String[]{key})) {
+            if (!c.moveToFirst()) return null;
+            int state = c.getInt(0);
+            if (state == STATE_FAILED) return new UploadProgress("Google Photos backup failed: " + failure(c.getInt(1)), true);
+            if (state == STATE_FINISHED) return new UploadProgress("Photos reports backup complete; waiting for a separate cloud copy", false);
+            if (state == STATE_PREVIEW_FINISHED) return new UploadProgress("Photos reports its preview backed up; waiting for the full copy", false);
+            if (state == STATE_PENDING && c.getInt(3) > 0 && c.getLong(2) > now) {
+                String time = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
+                        .format(new Date(c.getLong(2)));
+                return new UploadProgress("Google Photos scheduled another backup attempt for " + time, false);
+            }
+            if (state == STATE_PENDING) return new UploadProgress("Waiting in the Google Photos backup queue", false);
+            return null;
+        }
+    }
+
     private static String failureWhy(int code) {
         switch (code) {
             case 2: case 9: case 10: case 11: return "Usually temporary. Retry puts them back in the queue.";
