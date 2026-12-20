@@ -8,8 +8,10 @@ package app.loki.extension;
 import android.content.Context;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
+import android.net.Uri;
 
 import java.io.File;
+import java.io.IOException;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -19,6 +21,10 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * The two Google Photos tasks Loki runs, exactly as Photos' own buttons run them:
@@ -35,6 +41,7 @@ public final class PhotosInternals {
     static final String UPLOAD_TASK =
             "com.google.android.apps.photos.upload.background.full.UploadInBackgroundManagerImpl$StartBackgroundUpload";
     static final String TRASH_TASK = "com.google.android.apps.photos.trash.MoveToTrashActionWrapper";
+    private static final String MAPPED_PHOTOS_VERSION = "8.4.0.1038368332";
     private static final String FAVORITES_TASK = "com.google.android.apps.photos.favorites.FavoritesTask";
     private static final String ADD_TO_ALBUM_TASK = "com.google.android.apps.photos.album.tasks.AddMediaToAlbumTask";
     private static final String ADD_TO_SHARED_ALBUM_TASK = "com.google.android.apps.photos.envelope.addmedia.AddMediaToEnvelopeTask";
@@ -186,8 +193,47 @@ public final class PhotosInternals {
     // These argument layouts were checked against the installed 8.4.0.1038368332 APK.
     // A different release must be mapped and verified before enabling its write actions.
     private static void requireMetadataBindings(Context context) throws Exception {
-        String version = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName;
-        if (!"8.4.0.1038368332".equals(version)) throw new IllegalStateException("Metadata writes are unsupported on this Photos version");
+        if (!hasMappedBindings(context)) throw new IllegalStateException("Metadata writes are unsupported on this Photos version");
+    }
+
+    static boolean hasMappedBindings(Context context) throws Exception {
+        return MAPPED_PHOTOS_VERSION.equals(context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName);
+    }
+
+    /** Same PrepareDownload request Photos uses for its Download button, rather than its image renderer. */
+    static String originalPhotoDownloadUrl(Context context, int account, Uri source) throws Exception {
+        List<String> segments = source.getPathSegments();
+        Uri media = segments.size() > 2 ? Uri.parse(segments.get(2)) : Uri.EMPTY;
+        List<String> mediaPath = media.getPathSegments();
+        if (!"mediakey".equals(media.getScheme()) || mediaPath.size() != 1) {
+            throw new IOException("Could not identify the original photo for download");
+        }
+        Method service = Class.forName("cfhm").getMethod("e", Context.class, Class.class);
+        Class<?> resolverClass = Class.forName("apjg");
+        Object keyResolver = service.invoke(null, context, resolverClass);
+        String remoteKey = (String) resolverClass.getMethod("d", int.class, String.class).invoke(keyResolver, account, mediaPath.get(0));
+        if (remoteKey == null || remoteKey.isEmpty()) throw new IOException("Photos could not find the original photo's cloud key");
+
+        Class<?> downloaderClass = Class.forName("addn");
+        Object downloader = service.invoke(null, context, downloaderClass);
+        Class<?> optionsClass = Class.forName("adds");
+        Object options = optionsClass.getConstructor(boolean.class).newInstance(false); // request the photo, not its motion video
+        Object reason = enumValue(Class.forName("befo"), "PREPARE_DOWNLOAD");
+        Future<?> download = (Future<?>) downloaderClass.getMethod("a", int.class, String.class, optionsClass,
+                        Executor.class, Class.forName("befp"))
+                .invoke(downloader, account, remoteKey, options, (Executor) Runnable::run, reason);
+        try {
+            String url = (String) download.get(60, TimeUnit.SECONDS);
+            if (url == null || url.isEmpty()) throw new IOException("Photos did not provide an original photo download");
+            return url;
+        } catch (InterruptedException error) {
+            download.cancel(true);
+            Thread.currentThread().interrupt();
+            throw new IOException("Original photo download was interrupted");
+        } catch (TimeoutException error) {
+            download.cancel(true);
+            throw new IOException("Photos timed out preparing the original photo download");
+        }
     }
 
     static long favoriteCopy(Context context, int account, String key) throws Exception {

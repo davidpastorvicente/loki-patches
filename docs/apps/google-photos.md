@@ -40,6 +40,8 @@ For photos and videos, Loki also checks that the original local capture time and
 
 Loki uses the filename stored by Google Photos when available. If it has no stored filename and no local filename to use, it generates a name from the capture date. If another staged file has the same name, Loki uses a separate folder so Android does not add a suffix.
 
+For cloud-only HEIC and HEIF photos on Photos `8.4.0.1038368332`, Loki uses the app's original-file download request. It verifies the actual format before upload. If Google returns a JPEG instead, or if the HEIC or HEIF has a Live Photo or motion component that Loki cannot transfer, the original is kept.
+
 Loki starts each upload as soon as Photos indexes its local copy. Once Google has confirmed a free copy, Loki can prepare up to three files at once, independently of uploads and quota checks.
 
 ## Questions
