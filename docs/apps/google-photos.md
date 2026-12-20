@@ -34,7 +34,7 @@ In **Storage audit**, you can filter charged items by favourite status or album,
 
 Tap **Favourites** or **In any album** once to show matching items, again to show **Non-favourites** or **In no album**, and a third time to clear that filter. Items with unknown status are excluded when that filter is active. Choosing a specific album replaces the album membership filter.
 
-Before moving an original to Trash, Loki verifies that the uploaded copy is free, that the capture time matches to the second, and that photo or video resolution has not decreased. It also checks favourites and album membership. Restoring those memberships and favourites is supported on Photos `8.4.0.1038368332`; if Loki cannot preserve or verify them, it keeps the original. Descriptions and people tags are not copied. The resolution check does not compare compression or image detail at the same dimensions.
+Before moving an original to Trash, Loki verifies that the uploaded copy is free, that the capture time matches to the second, and that photo or video resolution has not decreased. It also checks favourites, album memberships, and non-empty descriptions. Restoring these is supported on Photos `8.4.0.1038368332`; if Loki cannot preserve or verify them, it keeps the original. People tags are not copied. The resolution check does not compare compression or image detail at the same dimensions.
 
 For photos and videos, Loki also checks that the original local capture time and UTC offset are preserved. For JPEGs on Android 11 and later, it writes those values to EXIF before uploading.
 

@@ -204,7 +204,32 @@ public final class PhotosInternals {
         return actionId;
     }
 
-    static boolean favoritePending(Context context, int account, long actionId) throws Exception {
+    static long describeCopy(Context context, int account, PhotosCarry.DescriptionChange change) throws Exception {
+        requireMetadataBindings(context);
+        // The caption editor uses this native action for backed-up items. Its queue ID lets us
+        // distinguish an optimistic local edit from a description we've checked after sync.
+        Class<?> builderClass = Class.forName("apae");
+        Object builder = builderClass.getConstructor(Context.class).newInstance(context);
+        set(builder, "b", account);
+        set(builder, "c", true);
+        set(builder, "d", change.before);
+        set(builder, "e", change.remoteKey);
+        set(builder, "f", change.after);
+        Object task = builderClass.getMethod("a").invoke(builder);
+        Class<?> service = Class.forName("ohk");
+        Object queue = Class.forName("cfhm").getMethod("e", Context.class, Class.class).invoke(null, context, service);
+        Object result = service.getMethod("c", int.class, Class.forName("oie")).invoke(queue, account, task);
+        Class<?> resultClass = Class.forName("ohw");
+        if ((Boolean) resultClass.getMethod("b").invoke(result)) {
+            throw new IllegalStateException("Photos could not set the description on the free copy");
+        }
+        android.os.Bundle details = (android.os.Bundle) resultClass.getMethod("a").invoke(result);
+        long actionId = details.getLong("LocalResult__action_id");
+        if (actionId <= 0) throw new IllegalStateException("Photos did not provide a description sync action");
+        return actionId;
+    }
+
+    static boolean metadataActionPending(Context context, int account, long actionId) throws Exception {
         requireMetadataBindings(context);
         Class<?> service = Class.forName("ohk");
         Object queue = Class.forName("cfhm").getMethod("e", Context.class, Class.class).invoke(null, context, service);

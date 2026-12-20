@@ -46,6 +46,7 @@ public final class PhotosCarry {
         private String mediaKey;
         private String remoteKey;
         String filename;
+        private String description;
         private long cloudVersion;
         private boolean incompleteAlbums;
         private int unresolvedSources;
@@ -117,12 +118,15 @@ public final class PhotosCarry {
                 ? "COALESCE(NULLIF(r.remote_media_key, ''), r.media_key)" : "r.media_key";
         String version = remote.contains("version") ? "r.version" : "0";
         String filename = remote.contains("filename") ? "CASE WHEN TRIM(r.filename) <> '' THEN r.filename END" : "NULL";
+        String description = remote.contains("user_specified_caption") ? "r.user_specified_caption" : "NULL";
+        if (remote.contains("caption")) description = "COALESCE(" + description + ", r.caption)";
         String where = key != null ? " AND r.dedup_key = ?" : "";
         String[] args = key == null ? null : new String[]{key};
         Map<String, Metadata> byMediaKey = new HashMap<>();
         // The canonical cloud item is preferred to an album representation when targeting a write.
         try (Cursor c = db.rawQuery("SELECT r.dedup_key, r.media_key, " + remoteKey + ", r.collection_id, "
-                + favorite + ", " + version + ", " + filename + " FROM remote_media r LEFT JOIN media m ON m.dedup_key = r.dedup_key"
+                + favorite + ", " + version + ", " + filename + ", " + description
+                + " FROM remote_media r LEFT JOIN media m ON m.dedup_key = r.dedup_key"
                 + " WHERE r.state = 0 AND COALESCE(r.trash_timestamp, 0) = 0" + where
                 + " ORDER BY " + canonical + "(NULLIF(r.collection_id, '') IS NULL) DESC, r._id ASC", args)) {
             while (c.moveToNext()) {
@@ -136,6 +140,7 @@ public final class PhotosCarry {
                     item.mediaKey = c.getString(1);
                     item.remoteKey = c.getString(2);
                     item.cloudVersion = c.getLong(5);
+                    item.description = c.getString(7);
                 }
                 if (item.filename == null) item.filename = c.getString(6);
                 item.favorite |= c.getInt(4) != 0;
@@ -204,6 +209,31 @@ public final class PhotosCarry {
             if (!source.favorite || replacement.favorite) return null;
             if (replacement.cloudVersion <= 0) throw new IllegalStateException("No cloud version to verify the favourite write");
             return replacement.cloudVersion;
+        }
+    }
+
+    static final class DescriptionChange {
+        final String remoteKey;
+        final String before;
+        final String after;
+        final long cloudVersion;
+
+        DescriptionChange(Metadata replacement, String description) {
+            remoteKey = replacement.remoteKey;
+            before = replacement.description;
+            after = description;
+            cloudVersion = replacement.cloudVersion;
+        }
+    }
+
+    static DescriptionChange descriptionChange(Context context, int account, String original, String copy) {
+        try (SQLiteDatabase db = PhotosFreeMove.open(context, account)) {
+            if (!PhotosLibrary.columns(db, "remote_media").contains("user_specified_caption")) {
+                throw new IllegalStateException("Google Photos descriptions are unavailable");
+            }
+            Metadata source = requireItem(db, original);
+            Metadata replacement = requireItem(db, copy);
+            return new DescriptionChange(replacement, source.description);
         }
     }
 

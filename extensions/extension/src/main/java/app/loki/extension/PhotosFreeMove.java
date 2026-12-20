@@ -41,7 +41,7 @@ import java.util.concurrent.TimeUnit;
  * 3. Save it to Pictures/Loki free copies.
  * 4. Wait for Photos to index it, then start Photos' own "Back up now" for it.
  * 5. Wait until Google lists the copy with quota_charged_bytes = 0, and still 0 two minutes later.
- * 6. Check capture time and resolution, restore and check favorites and albums, then move the old copy to Trash.
+ * 6. Check capture time and resolution, restore favorites, albums and descriptions, then move the old copy to Trash.
  * The first item runs alone; if its copy comes back charged, everything stops. Progress is kept in a file, so a
  * restart of Photos continues where it was.
  */
@@ -112,12 +112,17 @@ public final class PhotosFreeMove {
         /** -1 if a favourite write may have started but its queue ID was not recorded. */
         long favoriteAction;
         long favoriteVersion = -1;
+        /** -1 if a description write may have started but its queue ID was not recorded. */
+        long descriptionAction;
+        long descriptionVersion = -1;
         transient volatile boolean preparing;
         /** This pass: free copy re-checked, old Google copy goes to Trash in the batch call. */
         transient boolean readyToTrash;
         /** Time of the last metadata write or check that is still waiting for sync. */
         transient long metadataStarted;
         transient long favoriteSettled;
+        transient long descriptionStarted;
+        transient long descriptionSettled;
 
         JSONObject json() throws Exception {
             return new JSONObject().put("account", account).put("dedupKey", dedupKey).put("name", name)
@@ -128,6 +133,7 @@ public final class PhotosFreeMove {
                     .put("photoResolutionChecked", photoResolutionChecked)
                     .put("video", video).put("mime", mime).put("copyUri", copyUri)
                     .put("favoriteAction", favoriteAction).put("favoriteVersion", favoriteVersion)
+                    .put("descriptionAction", descriptionAction).put("descriptionVersion", descriptionVersion)
                     .put("copyKey", copyKey).put("since", since).put("state", state).put("note", note);
         }
 
@@ -160,6 +166,8 @@ public final class PhotosFreeMove {
             if (j.note.startsWith(ORIGINAL_TRASHED + ": empty Trash")) j.note = ORIGINAL_TRASHED;
             j.favoriteAction = o.optLong("favoriteAction");
             j.favoriteVersion = o.optLong("favoriteVersion", -1);
+            j.descriptionAction = o.optLong("descriptionAction");
+            j.descriptionVersion = o.optLong("descriptionVersion", -1);
             return j;
         }
     }
@@ -309,7 +317,7 @@ public final class PhotosFreeMove {
                 String previousKey = j.copyKey;
                 CloudCopy copy = uploadedCopy(context, j);
                 if (copy != null && copy.chargedBytes == 0) {
-                    if (!hasCheckedSource(j) || j.favoriteAction < 0) {
+                    if (!hasCheckedSource(j) || j.favoriteAction < 0 || j.descriptionAction < 0) {
                         j.note = "The existing free copy cannot be verified. Move that copy to Trash before retrying; original kept";
                         continue;
                     }
@@ -321,11 +329,15 @@ public final class PhotosFreeMove {
                     j.copyKey = null;
                     j.favoriteAction = 0;
                     j.favoriteVersion = -1;
+                    j.descriptionAction = 0;
+                    j.descriptionVersion = -1;
                     j.photoResolutionChecked = false;
                 }
                 j.note = "";
                 j.metadataStarted = 0;
                 j.favoriteSettled = 0;
+                j.descriptionStarted = 0;
+                j.descriptionSettled = 0;
                 n++;
             }
             save(context);
@@ -627,6 +639,7 @@ public final class PhotosFreeMove {
                         return true;
                     }
                     if (!preserveMetadata(context, j, now)) return j.state == FAILED;
+                    if (!preserveDescription(context, j, now)) return j.state == FAILED;
                     j.readyToTrash = true;
                     return false; // trashBatch moves the old Google copies to Trash together
                 }
@@ -682,7 +695,7 @@ public final class PhotosFreeMove {
                 return false;
             }
             if (j.favoriteAction > 0) {
-                if (PhotosInternals.favoritePending(context, j.account, j.favoriteAction)) {
+                if (PhotosInternals.metadataActionPending(context, j.account, j.favoriteAction)) {
                     j.favoriteSettled = 0;
                     if (j.metadataStarted == 0) j.metadataStarted = now;
                     if (now - j.metadataStarted >= INDEX_WAIT) fail(j, "Favourite sync did not finish; original kept");
@@ -721,6 +734,48 @@ public final class PhotosFreeMove {
             }
         } catch (Exception error) {
             fail(j, "Could not preserve favorites and albums; original kept: " + PhotosInternals.root(error));
+        }
+        return false;
+    }
+
+    private static boolean preserveDescription(Context context, Job job, long now) {
+        try {
+            PhotosCarry.DescriptionChange change = PhotosCarry.descriptionChange(context, job.account, job.dedupKey, job.copyKey);
+            if (job.descriptionAction == 0) {
+                if (change.after == null || change.after.isEmpty() || change.after.equals(change.before)) return true;
+                if (change.remoteKey == null || change.remoteKey.isEmpty() || change.cloudVersion <= 0) {
+                    throw new IllegalStateException("The free copy has no cloud description record");
+                }
+                synchronized (LOCK) {
+                    job.descriptionAction = -1;
+                    job.descriptionVersion = change.cloudVersion;
+                    if (!save(context)) throw new IOException("Could not save description sync progress");
+                }
+                long action = PhotosInternals.describeCopy(context, job.account, change);
+                synchronized (LOCK) {
+                    job.descriptionAction = action;
+                    if (!save(context)) {
+                        job.descriptionAction = -1;
+                        throw new IOException("Could not record description sync action");
+                    }
+                }
+            } else if (job.descriptionAction < 0) {
+                throw new IllegalStateException("Description sync could not be tracked");
+            } else if (PhotosInternals.metadataActionPending(context, job.account, job.descriptionAction)) {
+                job.descriptionSettled = 0;
+            } else {
+                if (job.descriptionSettled == 0) job.descriptionSettled = now;
+                if (now - job.descriptionSettled >= 2 * POLL && java.util.Objects.equals(change.after, change.before)
+                        && change.cloudVersion > job.descriptionVersion) return true;
+            }
+            if (job.descriptionStarted == 0) job.descriptionStarted = now;
+            if (now - job.descriptionStarted >= INDEX_WAIT) {
+                fail(job, "Could not verify the description on the free copy; original kept");
+            } else {
+                job.note = "Waiting for Google Photos to sync the description";
+            }
+        } catch (Exception error) {
+            fail(job, "Could not preserve the description; original kept: " + PhotosInternals.root(error));
         }
         return false;
     }
@@ -1138,8 +1193,8 @@ public final class PhotosFreeMove {
             CloudCopy copy = readCloudCopy(db, job.copyKey);
             if (copy != null) return copy;
         }
-        // Never reassign a pending favourite action to another item.
-        if (job.favoriteAction != 0) return null;
+        // Never reassign a tracked metadata action to another item.
+        if (job.favoriteAction != 0 || job.descriptionAction != 0) return null;
         // Photos can change a file's indexed key after syncing. Re-identify only the exact staging URI.
         String currentKey = indexedKey(db, job);
         if (currentKey == null || currentKey.equals(job.dedupKey) || currentKey.equals(job.copyKey)) return null;
