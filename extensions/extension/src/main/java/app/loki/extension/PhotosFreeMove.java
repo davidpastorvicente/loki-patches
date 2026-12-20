@@ -32,6 +32,8 @@ import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 import javax.net.ssl.HttpsURLConnection;
 
@@ -107,6 +109,8 @@ public final class PhotosFreeMove {
         int sourceWidth, sourceHeight;
         boolean photoResolutionChecked;
         public boolean video;
+        /** The available still is uploaded as delivered, with no format conversion or capture metadata edits. */
+        boolean exportedStill;
         public String mime;
         public String copyUri;
         public String copyKey;
@@ -140,7 +144,7 @@ public final class PhotosFreeMove {
                     .put("sourceUtc", sourceUtc).put("sourceWall", sourceWall)
                     .put("sourceWidth", sourceWidth).put("sourceHeight", sourceHeight)
                     .put("photoResolutionChecked", photoResolutionChecked)
-                    .put("video", video).put("mime", mime).put("copyUri", copyUri)
+                    .put("video", video).put("exportedStill", exportedStill).put("mime", mime).put("copyUri", copyUri)
                     .put("favoriteAction", favoriteAction).put("favoriteVersion", favoriteVersion)
                     .put("descriptionAction", descriptionAction).put("descriptionVersion", descriptionVersion)
                     .put("dateAction", dateAction).put("dateVersion", dateVersion)
@@ -167,6 +171,7 @@ public final class PhotosFreeMove {
             j.sourceHeight = o.optInt("sourceHeight");
             j.photoResolutionChecked = o.optBoolean("photoResolutionChecked");
             j.video = o.optBoolean("video");
+            j.exportedStill = o.optBoolean("exportedStill");
             j.mime = o.optString("mime", null);
             j.copyUri = o.optString("copyUri", null);
             j.copyKey = o.optString("copyKey", null);
@@ -534,6 +539,7 @@ public final class PhotosFreeMove {
         prepared.origPath = job.origPath;
         prepared.origName = job.origName;
         prepared.video = job.video;
+        prepared.exportedStill = job.exportedStill;
         prepared.mime = job.mime;
         try {
             checkCopyRunning();
@@ -560,6 +566,7 @@ public final class PhotosFreeMove {
                 job.sourceWidth = prepared.sourceWidth;
                 job.sourceHeight = prepared.sourceHeight;
                 job.photoResolutionChecked = prepared.photoResolutionChecked;
+                job.exportedStill = prepared.exportedStill;
                 job.origPath = prepared.origPath;
                 job.origName = prepared.origName;
                 job.mime = prepared.mime;
@@ -606,6 +613,7 @@ public final class PhotosFreeMove {
                         return false;
                     }
                     if (key.equals(j.dedupKey)) {
+                        if (j.exportedStill) discardStagedStill(context, j);
                         fail(j, "The copy matched the original; this file type cannot be re-uploaded as new");
                         return true;
                     }
@@ -648,7 +656,7 @@ public final class PhotosFreeMove {
                         old = readCloudCopy(db, j.dedupKey);
                     }
                     // Pending jobs can resume after an update without going through staging again.
-                    if (old != null && old.motionPhoto && heifMime(j.name) != null) {
+                    if (!j.exportedStill && old != null && old.motionPhoto && heifMime(j.name) != null) {
                         fail(j, MOTION_HEIF_KEPT);
                         return true;
                     }
@@ -666,9 +674,10 @@ public final class PhotosFreeMove {
                     int originalWidth = old == null ? j.sourceWidth : old.width;
                     int originalHeight = old == null ? j.sourceHeight : old.height;
                     if (!checkCloudResolution(j, originalWidth, originalHeight, copy, now)) return j.state == FAILED;
+                    if (j.exportedStill && !checkExportedStill(j, old, copy, now)) return j.state == FAILED;
                     if (!preserveCaptureTime(context, j, old, copy, now)) return j.state == FAILED;
                     if (old == null) {
-                        finishTrashed(context, j, "The old copy was already gone");
+                        finishTransfer(context, j, "The old copy was already gone");
                         return true;
                     }
                     if (!preserveMetadata(context, j, now)) return j.state == FAILED;
@@ -687,13 +696,27 @@ public final class PhotosFreeMove {
 
     private static boolean checkCloudResolution(Job job, int width, int height, CloudCopy copy, long now) {
         if (hasResolution(width, height) && hasResolution(copy.width, copy.height)) {
-            if (atLeastResolution(copy.width, copy.height, width, height)) return true;
-            fail(job, "The free copy has lower resolution (" + resolution(copy.width, copy.height)
+            boolean noDownsize = atLeastResolution(copy.width, copy.height, width, height);
+            if (noDownsize && (!job.exportedStill || atLeastResolution(width, height, copy.width, copy.height))) return true;
+            fail(job, "The free copy has " + (noDownsize ? "different" : "lower") + " resolution (" + resolution(copy.width, copy.height)
                     + " instead of " + resolution(width, height) + "); original kept");
         } else if (now - job.since >= SETTLE + INDEX_WAIT) {
             fail(job, "Could not verify the resolution; original kept");
         } else {
             job.note = "Waiting to verify the resolution on the free copy";
+        }
+        return false;
+    }
+
+    private static boolean checkExportedStill(Job job, CloudCopy original, CloudCopy copy, long now) {
+        boolean filenameMatches = job.name != null && job.name.equals(copy.filename);
+        boolean gainMapPreserved = original == null || !original.hasHdrGainMap || copy.hasHdrGainMap;
+        if (filenameMatches && gainMapPreserved) return true;
+        String check = filenameMatches ? "Ultra HDR" : "the still's filename";
+        if (now - job.since >= SETTLE + INDEX_WAIT) {
+            fail(job, "Could not verify " + check + " on the free copy; original kept");
+        } else {
+            job.note = "Waiting to verify " + check + " on the free copy";
         }
         return false;
     }
@@ -851,11 +874,17 @@ public final class PhotosFreeMove {
 
     private static boolean startUpload(Context context, Job job, long now) {
         if (stop) return false;
-        if (heifMime(job.name) != null) {
+        if (job.exportedStill || heifMime(job.name) != null) {
             try (SQLiteDatabase db = open(context, job.account)) {
                 CloudCopy original = readCloudCopy(db, job.dedupKey);
-                if (original == null || original.motionPhoto) {
+                if (original == null || (!job.exportedStill && original.motionPhoto)) {
                     fail(job, original == null ? "Could not check the original HEIC or HEIF before upload; original kept" : MOTION_HEIF_KEPT);
+                    return true;
+                }
+                // An unchanged still can match an existing library item. Never edit that item as this job's copy.
+                if (job.exportedStill && readCloudCopy(db, job.copyKey) != null) {
+                    discardStagedStill(context, job);
+                    fail(job, "The exported still matched an existing Google Photos item; original kept");
                     return true;
                 }
             }
@@ -870,6 +899,12 @@ public final class PhotosFreeMove {
             return false;
         }
         return true;
+    }
+
+    private static void discardStagedStill(Context context, Job job) {
+        deleteCopy(context, job);
+        job.copyUri = null;
+        job.copyKey = null;
     }
 
     /** One Move to trash per account for every item whose free copy passed both checks. */
@@ -890,7 +925,7 @@ public final class PhotosFreeMove {
             for (Job j : e.getValue()) {
                 j.readyToTrash = false;
                 if (ok) {
-                    finishTrashed(context, j, ORIGINAL_TRASHED);
+                    finishTransfer(context, j, ORIGINAL_TRASHED);
                 } else if (now - j.since > SETTLE + INDEX_WAIT) {
                     fail(j, "Free copy is up, but the old copy could not be trashed: " + PhotosInternals.lastError
                             + ". Delete the old one in Photos yourself.");
@@ -899,7 +934,7 @@ public final class PhotosFreeMove {
         }
     }
 
-    private static void finishTrashed(Context context, Job j, String note) {
+    private static void finishTransfer(Context context, Job j, String note) {
         j.state = DONE;
         j.note = note;
         if (j.fromCloud) {
@@ -1036,6 +1071,8 @@ public final class PhotosFreeMove {
     private static void copy(Context context, Job j) throws Exception {
         ContentResolver resolver = context.getContentResolver();
         String expectedHeifMime = heifMime(j.name);
+        boolean retrieveOriginalHeif = j.fromCloud && !j.video && (expectedHeifMime != null || j.exportedStill)
+                && PhotosInternals.hasMappedBindings(context);
         try (SQLiteDatabase db = open(context, j.account)) {
             CloudCopy original = readCloudCopy(db, j.dedupKey);
             if (original == null || original.captureUtc == 0) {
@@ -1044,7 +1081,10 @@ public final class PhotosFreeMove {
             if (!hasResolution(original.width, original.height)) {
                 throw new IOException("Could not read the original resolution; original kept");
             }
-            if (expectedHeifMime != null && original.motionPhoto) throw new IOException(MOTION_HEIF_KEPT);
+            if (expectedHeifMime != null && original.motionPhoto) {
+                if (!retrieveOriginalHeif) throw new IOException(MOTION_HEIF_KEPT);
+                j.exportedStill = true;
+            }
             j.sourceUtc = original.captureUtc;
             j.sourceWall = original.captureWall;
             if (PhotosCaptureDates.offset(j.sourceWall, j.sourceUtc) == null) {
@@ -1068,40 +1108,54 @@ public final class PhotosFreeMove {
         if (j.mime == null && !j.fromCloud) j.mime = resolver.getType(source);
         if (j.mime == null) j.mime = j.video ? "video/mp4" : "image/jpeg";
         File stage = File.createTempFile("loki-free-", ".tmp", context.getCacheDir());
+        File still = stage;
         try {
-            downloadToStage(context, j, source, stage, expectedHeifMime != null);
+            downloadToStage(context, j, source, stage, retrieveOriginalHeif);
+            if (retrieveOriginalHeif) still = stillFromDownload(context, stage, j.name);
             if (j.video) {
                 verifyVideoResolution(stage, j);
                 PhotosVideoDates.writeCaptureTime(stage, j.sourceUtc);
             } else {
                 BitmapFactory.Options bounds = new BitmapFactory.Options();
                 bounds.inJustDecodeBounds = true;
-                BitmapFactory.decodeFile(stage.getAbsolutePath(), bounds);
+                BitmapFactory.decodeFile(still.getAbsolutePath(), bounds);
                 if (!hasResolution(bounds.outWidth, bounds.outHeight)) {
                     throw new IOException("Could not read the photo resolution from the file; original kept");
                 }
                 verifyStagedResolution(j, bounds.outWidth, bounds.outHeight);
                 if (bounds.outMimeType != null && bounds.outMimeType.startsWith("image/")) j.mime = bounds.outMimeType;
-                if (expectedHeifMime != null) {
+                if (retrieveOriginalHeif && "image/jpeg".equals(bounds.outMimeType)) {
+                    j.name = stillBaseName(j.name) + ".jpg";
+                    j.exportedStill = true;
+                } else if (expectedHeifMime != null || retrieveOriginalHeif) {
                     if (!"image/heic".equals(bounds.outMimeType) && !"image/heif".equals(bounds.outMimeType)) {
                         throw new IOException("The original download did not provide HEIC or HEIF (received "
                                 + bounds.outMimeType + "); nothing uploaded, original kept");
                     }
                     // Android's MIME map distinguishes these extensions, even when its decoder doesn't.
-                    j.mime = expectedHeifMime;
+                    if (expectedHeifMime != null) {
+                        j.mime = expectedHeifMime;
+                    } else {
+                        j.name = stillBaseName(j.name) + ("image/heic".equals(j.mime) ? ".heic" : ".heif");
+                    }
                 }
-                if ("image/jpeg".equals(bounds.outMimeType)) {
+                if (j.exportedStill && !atLeastResolution(j.sourceWidth, j.sourceHeight, bounds.outWidth, bounds.outHeight)) {
+                    throw new IOException("The downloaded still has different dimensions; original kept");
+                }
+                if (!j.exportedStill && "image/jpeg".equals(bounds.outMimeType)) {
                     PhotosCaptureDates.writeJpegCaptureTime(stage, j.sourceWall, j.sourceUtc);
                 }
                 j.photoResolutionChecked = true;
             }
-            if (!PhotosDedupBreaker.tag(stage, "loki-free:" + j.dedupKey)) {
+            // Preserve Google's exported still bytes, including any HDR gain map.
+            if (!j.exportedStill && !PhotosDedupBreaker.tag(still, "loki-free:" + j.dedupKey)) {
                 throw new IOException("This file type cannot be tagged, so Google would match the old copy");
             }
             checkCopyRunning();
-            j.copyUri = publish(context, stage, j);
+            j.copyUri = publish(context, still, j);
             j.since = System.currentTimeMillis();
         } finally {
+            if (still != stage) still.delete();
             stage.delete();
         }
     }
@@ -1113,11 +1167,53 @@ public final class PhotosFreeMove {
         return null;
     }
 
-    private static void downloadToStage(Context context, Job job, Uri source, File stage, boolean heif) throws Exception {
+    private static String stillBaseName(String original) {
+        int dot = original.lastIndexOf('.');
+        return dot > 0 ? original.substring(0, dot) : original;
+    }
+
+    /** A Live Photo download can contain a still and a separate MOV. Never unpack archive paths. */
+    private static File stillFromDownload(Context context, File download, String originalName) throws IOException {
+        try (InputStream in = new FileInputStream(download)) {
+            if (in.read() != 'P' || in.read() != 'K' || in.read() != 3 || in.read() != 4) return download;
+        }
+        String base = stillBaseName(originalName);
+        File still = null;
+        try (ZipFile zip = new ZipFile(download)) {
+            ZipEntry heif = null;
+            ZipEntry jpeg = null;
+            java.util.Enumeration<? extends ZipEntry> entries = zip.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry entry = entries.nextElement();
+                String name = entry.getName();
+                String leaf = name.substring(name.lastIndexOf('/') + 1);
+                if (entry.isDirectory() || !base.equalsIgnoreCase(stillBaseName(leaf))) continue;
+                if (heifMime(leaf) != null) {
+                    if (heif != null) throw new IOException("Photos returned more than one matching HEIF still; original kept");
+                    heif = entry;
+                } else if ((base + ".jpg").equalsIgnoreCase(leaf) || (base + ".jpeg").equalsIgnoreCase(leaf)) {
+                    if (jpeg != null) throw new IOException("Photos returned more than one matching JPEG still; original kept");
+                    jpeg = entry;
+                }
+            }
+            ZipEntry selected = heif != null ? heif : jpeg;
+            if (selected == null) throw new IOException("The download archive has no HEIF or JPEG still with the original name; original kept");
+            still = File.createTempFile("loki-still-", ".tmp", context.getCacheDir());
+            try (InputStream in = zip.getInputStream(selected); OutputStream out = new FileOutputStream(still)) {
+                copyDownloadBytes(in, out, selected.getSize());
+            }
+            return still;
+        } catch (IOException error) {
+            if (still != null) still.delete();
+            throw error;
+        }
+    }
+
+    private static void downloadToStage(Context context, Job job, Uri source, File stage, boolean retrieveOriginalHeif) throws Exception {
         HttpsURLConnection connection = null;
         long expectedLength = -1;
         try {
-            if (job.fromCloud && !job.video && heif && PhotosInternals.hasMappedBindings(context)) {
+            if (retrieveOriginalHeif) {
                 String link = PhotosInternals.originalPhotoDownloadUrl(context, job.account, source);
                 URI original = URI.create(link);
                 if (!"https".equalsIgnoreCase(original.getScheme()) || original.getHost() == null || original.getUserInfo() != null) {
@@ -1138,20 +1234,24 @@ public final class PhotosFreeMove {
                  OutputStream out = new FileOutputStream(stage)) {
                 if (in == null) throw new IOException(job.fromCloud ? "Photos could not download the original from Google"
                         : "The original could not be opened");
-                byte[] buffer = new byte[1 << 18];
-                int count;
-                long copied = 0;
-                while ((count = in.read(buffer)) != -1) {
-                    checkCopyRunning();
-                    out.write(buffer, 0, count);
-                    copied += count;
-                }
-                if (copied == 0) throw new IOException("The original is empty");
-                if (expectedLength >= 0 && copied != expectedLength) throw new IOException("The original photo download was incomplete");
+                copyDownloadBytes(in, out, expectedLength);
             }
         } finally {
             if (connection != null) connection.disconnect();
         }
+    }
+
+    private static void copyDownloadBytes(InputStream in, OutputStream out, long expectedLength) throws IOException {
+        byte[] buffer = new byte[1 << 18];
+        int count;
+        long copied = 0;
+        while ((count = in.read(buffer)) != -1) {
+            checkCopyRunning();
+            out.write(buffer, 0, count);
+            copied += count;
+        }
+        if (copied == 0) throw new IOException("The original is empty");
+        if (expectedLength >= 0 && copied != expectedLength) throw new IOException("The original photo download was incomplete");
     }
 
     private static void checkCopyRunning() throws IOException {
@@ -1304,8 +1404,11 @@ public final class PhotosFreeMove {
         final long chargedBytes, captureUtc, captureWall, cloudVersion;
         final int width, height;
         final boolean motionPhoto;
+        final String filename;
+        final boolean hasHdrGainMap;
 
-        CloudCopy(long chargedBytes, long captureUtc, long captureWall, int width, int height, long cloudVersion, boolean motionPhoto) {
+        CloudCopy(long chargedBytes, long captureUtc, long captureWall, int width, int height, long cloudVersion, boolean motionPhoto,
+                  String filename, boolean hasHdrGainMap) {
             this.chargedBytes = chargedBytes;
             this.captureUtc = captureUtc;
             this.captureWall = captureWall;
@@ -1313,6 +1416,8 @@ public final class PhotosFreeMove {
             this.height = height;
             this.cloudVersion = cloudVersion;
             this.motionPhoto = motionPhoto;
+            this.filename = filename;
+            this.hasHdrGainMap = hasHdrGainMap;
         }
     }
 
@@ -1350,13 +1455,16 @@ public final class PhotosFreeMove {
         String version = columns.contains("version") ? "r.version" : "0";
         String motion = columns.contains("is_micro_video")
                 ? "(SELECT MAX(is_micro_video) FROM remote_media WHERE dedup_key = r.dedup_key AND " + active + ")" : "0";
+        String filename = columns.contains("filename") ? "r.filename" : "NULL";
+        String gainMap = columns.contains("gainmap_present") ? "r.gainmap_present" : "0";
         try (Cursor c = db.rawQuery("SELECT (SELECT MAX(COALESCE(quota_charged_bytes, 0)) FROM remote_media WHERE "
                 + filter + "), m.utc_timestamp, r.capture_timestamp, r.width, r.height, " + version + ", " + motion
+                + ", " + filename + ", " + gainMap
                 + " FROM (SELECT * FROM remote_media WHERE " + filter
                 + ") r LEFT JOIN media m ON m.dedup_key = r.dedup_key ORDER BY " + canonical
                 + "(NULLIF(r.collection_id, '') IS NULL) DESC, r._id ASC LIMIT 1", new String[]{dedupKey, dedupKey})) {
             return c.moveToFirst() ? new CloudCopy(c.getLong(0), c.getLong(1), c.getLong(2), c.getInt(3), c.getInt(4),
-                    c.getLong(5), c.getInt(6) != 0) : null;
+                    c.getLong(5), c.getInt(6) != 0, c.getString(7), c.getInt(8) > 0) : null;
         }
     }
 

@@ -2358,7 +2358,8 @@ public class SettingsActivity extends Activity {
                 .setMessage(tr("If Google charges for a new copy, Loki stops the batch and keeps that original.\n\n"
                         + "Loki checks capture time, photo and video resolution, favourites and album memberships before moving an original to Trash. "
                         + "If it cannot verify them, it keeps the original. Items in sharing-only collections are skipped. "
-                        + "Descriptions and people tags are not copied.\n\n"
+                        + "Descriptions are checked too. People tags are not copied.\n\n"
+                        + "If Google only provides a JPEG for a HEIC or HEIF, Loki uses that still. For Live Photos, the new copy is a still; the motion stays with the original in Trash.\n\n"
                         + "Originals moved to Trash remain recoverable until they are permanently deleted. Estimated storage: "
                         + app.loki.extension.PhotosLibrary.size(bytes) + "."))
                 .setPositiveButton(tr("Start"), (d, w) -> {
