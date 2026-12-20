@@ -216,16 +216,32 @@ public final class PhotosInternals {
         set(builder, "e", change.remoteKey);
         set(builder, "f", change.after);
         Object task = builderClass.getMethod("a").invoke(builder);
+        return queueMetadataAction(context, account, task, "description");
+    }
+
+    static long setCopyCaptureTime(Context context, int account, String dedupKey, long beforeUtc, long beforeWall,
+                                   long afterUtc, long afterWall) throws Exception {
+        requireMetadataBindings(context);
+        Class<?> timestamp = Class.forName("ccwb");
+        Constructor<?> createTimestamp = timestamp.getConstructor(long.class, long.class);
+        Object before = createTimestamp.newInstance(beforeUtc, 1000L * (Math.floorDiv(beforeWall, 1000L) - Math.floorDiv(beforeUtc, 1000L)));
+        Object after = createTimestamp.newInstance(afterUtc, 1000L * (Math.floorDiv(afterWall, 1000L) - Math.floorDiv(afterUtc, 1000L)));
+        Object task = Class.forName("aowb").getMethod("a", Context.class, int.class, List.class, timestamp, timestamp)
+                .invoke(null, context.getApplicationContext(), account, Collections.singletonList(dedupKey), before, after);
+        return queueMetadataAction(context, account, task, "capture time");
+    }
+
+    private static long queueMetadataAction(Context context, int account, Object task, String label) throws Exception {
         Class<?> service = Class.forName("ohk");
         Object queue = Class.forName("cfhm").getMethod("e", Context.class, Class.class).invoke(null, context, service);
         Object result = service.getMethod("c", int.class, Class.forName("oie")).invoke(queue, account, task);
         Class<?> resultClass = Class.forName("ohw");
         if ((Boolean) resultClass.getMethod("b").invoke(result)) {
-            throw new IllegalStateException("Photos could not set the description on the free copy");
+            throw new IllegalStateException("Photos could not set the " + label + " on the free copy");
         }
         android.os.Bundle details = (android.os.Bundle) resultClass.getMethod("a").invoke(result);
         long actionId = details.getLong("LocalResult__action_id");
-        if (actionId <= 0) throw new IllegalStateException("Photos did not provide a description sync action");
+        if (actionId <= 0) throw new IllegalStateException("Photos did not provide a sync action for the " + label);
         return actionId;
     }
 

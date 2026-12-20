@@ -115,6 +115,9 @@ public final class PhotosFreeMove {
         /** -1 if a description write may have started but its queue ID was not recorded. */
         long descriptionAction;
         long descriptionVersion = -1;
+        /** -1 if a capture-time write may have started but its queue ID was not recorded. */
+        long dateAction;
+        long dateVersion = -1;
         transient volatile boolean preparing;
         /** This pass: free copy re-checked, old Google copy goes to Trash in the batch call. */
         transient boolean readyToTrash;
@@ -123,6 +126,8 @@ public final class PhotosFreeMove {
         transient long favoriteSettled;
         transient long descriptionStarted;
         transient long descriptionSettled;
+        transient long dateStarted;
+        transient long dateSettled;
 
         JSONObject json() throws Exception {
             return new JSONObject().put("account", account).put("dedupKey", dedupKey).put("name", name)
@@ -134,6 +139,7 @@ public final class PhotosFreeMove {
                     .put("video", video).put("mime", mime).put("copyUri", copyUri)
                     .put("favoriteAction", favoriteAction).put("favoriteVersion", favoriteVersion)
                     .put("descriptionAction", descriptionAction).put("descriptionVersion", descriptionVersion)
+                    .put("dateAction", dateAction).put("dateVersion", dateVersion)
                     .put("copyKey", copyKey).put("since", since).put("state", state).put("note", note);
         }
 
@@ -168,6 +174,8 @@ public final class PhotosFreeMove {
             j.favoriteVersion = o.optLong("favoriteVersion", -1);
             j.descriptionAction = o.optLong("descriptionAction");
             j.descriptionVersion = o.optLong("descriptionVersion", -1);
+            j.dateAction = o.optLong("dateAction");
+            j.dateVersion = o.optLong("dateVersion", -1);
             return j;
         }
     }
@@ -315,9 +323,23 @@ public final class PhotosFreeMove {
             for (Job j : jobs) {
                 if (j.state != FAILED) continue;
                 String previousKey = j.copyKey;
-                CloudCopy copy = uploadedCopy(context, j);
+                CloudCopy copy;
+                try (SQLiteDatabase db = open(context, j.account)) {
+                    copy = uploadedCopy(db, j);
+                    if (copy != null && copy.chargedBytes == 0 && j.dateAction > 0) {
+                        CloudCopy original = readCloudCopy(db, j.dedupKey);
+                        if (original != null && !sameCaptureTime(original.captureUtc, original.captureWall, copy)
+                                && !PhotosInternals.metadataActionPending(context, j.account, j.dateAction)) {
+                            j.dateAction = 0;
+                            j.dateVersion = -1;
+                        }
+                    }
+                } catch (Exception error) {
+                    j.note = "Could not check the existing copy before retrying; original kept: " + PhotosInternals.root(error);
+                    continue;
+                }
                 if (copy != null && copy.chargedBytes == 0) {
-                    if (!hasCheckedSource(j) || j.favoriteAction < 0 || j.descriptionAction < 0) {
+                    if (!hasCheckedSource(j) || j.favoriteAction < 0 || j.descriptionAction < 0 || j.dateAction < 0) {
                         j.note = "The existing free copy cannot be verified. Move that copy to Trash before retrying; original kept";
                         continue;
                     }
@@ -331,6 +353,8 @@ public final class PhotosFreeMove {
                     j.favoriteVersion = -1;
                     j.descriptionAction = 0;
                     j.descriptionVersion = -1;
+                    j.dateAction = 0;
+                    j.dateVersion = -1;
                     j.photoResolutionChecked = false;
                 }
                 j.note = "";
@@ -338,6 +362,8 @@ public final class PhotosFreeMove {
                 j.favoriteSettled = 0;
                 j.descriptionStarted = 0;
                 j.descriptionSettled = 0;
+                j.dateStarted = 0;
+                j.dateSettled = 0;
                 n++;
             }
             save(context);
@@ -631,9 +657,7 @@ public final class PhotosFreeMove {
                     int originalWidth = old == null ? j.sourceWidth : old.width;
                     int originalHeight = old == null ? j.sourceHeight : old.height;
                     if (!checkCloudResolution(j, originalWidth, originalHeight, copy, now)) return j.state == FAILED;
-                    long originalTime = old == null ? j.sourceUtc : old.captureUtc;
-                    long originalWall = old == null ? j.sourceWall : old.captureWall;
-                    if (!preserveCaptureTime(j, originalTime, originalWall, copy, now)) return j.state == FAILED;
+                    if (!preserveCaptureTime(context, j, old, copy, now)) return j.state == FAILED;
                     if (old == null) {
                         finishTrashed(context, j, "The old copy was already gone");
                         return true;
@@ -665,23 +689,59 @@ public final class PhotosFreeMove {
         return false;
     }
 
-    private static boolean preserveCaptureTime(Job job, long original, long originalWall, CloudCopy copy, long now) {
+    private static boolean preserveCaptureTime(Context context, Job job, CloudCopy old, CloudCopy copy, long now) {
+        long original = old == null ? job.sourceUtc : old.captureUtc;
+        long originalWall = old == null ? job.sourceWall : old.captureWall;
         // MP4 movie headers store whole seconds. A sub-second difference alone is not a date change.
-        boolean timeMatches = sameCaptureSecond(original, copy.captureUtc);
-        boolean wallMatches = sameCaptureSecond(originalWall, copy.captureWall);
-        if (timeMatches && wallMatches) return true;
-        // The cloud record can lag behind indexing or a date correction made in Photos.
-        if (now - job.since >= SETTLE + INDEX_WAIT) {
-            if (original == 0 || copy.captureUtc == 0 || originalWall == 0 || copy.captureWall == 0) {
-                fail(job, "Could not verify the capture date or timezone; original kept");
-            } else {
-                fail(job, "Capture time or timezone differs: original " + PhotosCaptureDates.describe(originalWall, original)
-                        + ", copy " + PhotosCaptureDates.describe(copy.captureWall, copy.captureUtc) + "; original kept");
+        boolean matches = sameCaptureTime(original, originalWall, copy);
+        try {
+            if (job.dateAction < 0) throw new IllegalStateException("Capture time sync could not be tracked");
+            if (job.dateAction > 0) {
+                if (PhotosInternals.metadataActionPending(context, job.account, job.dateAction)) {
+                    job.dateSettled = 0;
+                } else {
+                    if (job.dateSettled == 0) job.dateSettled = now;
+                    if (now - job.dateSettled >= 2 * POLL && matches && copy.cloudVersion > job.dateVersion) return true;
+                }
+            } else if (matches) {
+                return true;
+            } else if (old != null && copy.cloudVersion > 0 && !job.copyKey.equals(job.dedupKey)
+                    && PhotosCaptureDates.offset(originalWall, original) != null
+                    && PhotosCaptureDates.offset(copy.captureWall, copy.captureUtc) != null) {
+                synchronized (LOCK) {
+                    job.dateAction = -1;
+                    job.dateVersion = copy.cloudVersion;
+                    if (!save(context)) throw new IOException("Could not save capture time sync progress");
+                }
+                long action = PhotosInternals.setCopyCaptureTime(context, job.account, job.copyKey, copy.captureUtc,
+                        copy.captureWall, original, originalWall);
+                synchronized (LOCK) {
+                    job.dateAction = action;
+                    if (!save(context)) {
+                        job.dateAction = -1;
+                        throw new IOException("Could not record capture time sync action");
+                    }
+                }
             }
+        } catch (Exception error) {
+            fail(job, "Could not preserve the capture date or timezone; original kept: " + PhotosInternals.root(error));
+            return false;
+        }
+        if (job.dateStarted == 0) job.dateStarted = now;
+        if (now - job.dateStarted >= INDEX_WAIT) {
+            String details = original == 0 || copy.captureUtc == 0 || originalWall == 0 || copy.captureWall == 0 ? ""
+                    : ": original " + PhotosCaptureDates.describe(originalWall, original)
+                    + ", copy " + PhotosCaptureDates.describe(copy.captureWall, copy.captureUtc);
+            fail(job, "Could not verify the capture date or timezone" + details + "; original kept");
         } else {
-            job.note = "Waiting to verify the capture date and timezone on the free copy";
+            job.note = job.dateAction > 0 ? "Waiting for Google Photos to sync the capture date and timezone"
+                    : "Waiting to verify the capture date and timezone on the free copy";
         }
         return false;
+    }
+
+    private static boolean sameCaptureTime(long utc, long wall, CloudCopy copy) {
+        return sameCaptureSecond(utc, copy.captureUtc) && sameCaptureSecond(wall, copy.captureWall);
     }
 
     private static boolean sameCaptureSecond(long original, long copy) {
@@ -1186,15 +1246,16 @@ public final class PhotosFreeMove {
     }
 
     private static final class CloudCopy {
-        final long chargedBytes, captureUtc, captureWall;
+        final long chargedBytes, captureUtc, captureWall, cloudVersion;
         final int width, height;
 
-        CloudCopy(long chargedBytes, long captureUtc, long captureWall, int width, int height) {
+        CloudCopy(long chargedBytes, long captureUtc, long captureWall, int width, int height, long cloudVersion) {
             this.chargedBytes = chargedBytes;
             this.captureUtc = captureUtc;
             this.captureWall = captureWall;
             this.width = width;
             this.height = height;
+            this.cloudVersion = cloudVersion;
         }
     }
 
@@ -1213,7 +1274,7 @@ public final class PhotosFreeMove {
             if (copy != null) return copy;
         }
         // Never reassign a tracked metadata action to another item.
-        if (job.favoriteAction != 0 || job.descriptionAction != 0) return null;
+        if (job.favoriteAction != 0 || job.descriptionAction != 0 || job.dateAction != 0) return null;
         // Photos can change a file's indexed key after syncing. Re-identify only the exact staging URI.
         String currentKey = indexedKey(db, job);
         if (currentKey == null || currentKey.equals(job.dedupKey) || currentKey.equals(job.copyKey)) return null;
@@ -1228,11 +1289,14 @@ public final class PhotosFreeMove {
         String filter = "dedup_key = ? AND state = 0"
                 + (columns.contains("trash_timestamp") ? " AND COALESCE(trash_timestamp, 0) = 0" : "");
         String canonical = columns.contains("is_canonical") ? "r.is_canonical DESC, " : "";
+        String version = columns.contains("version") ? "r.version" : "0";
         try (Cursor c = db.rawQuery("SELECT (SELECT MAX(COALESCE(quota_charged_bytes, 0)) FROM remote_media WHERE "
-                + filter + "), m.utc_timestamp, r.capture_timestamp, r.width, r.height FROM (SELECT * FROM remote_media WHERE " + filter
+                + filter + "), m.utc_timestamp, r.capture_timestamp, r.width, r.height, " + version
+                + " FROM (SELECT * FROM remote_media WHERE " + filter
                 + ") r LEFT JOIN media m ON m.dedup_key = r.dedup_key ORDER BY " + canonical
                 + "(NULLIF(r.collection_id, '') IS NULL) DESC, r._id ASC LIMIT 1", new String[]{dedupKey, dedupKey})) {
-            return c.moveToFirst() ? new CloudCopy(c.getLong(0), c.getLong(1), c.getLong(2), c.getInt(3), c.getInt(4)) : null;
+            return c.moveToFirst() ? new CloudCopy(c.getLong(0), c.getLong(1), c.getLong(2), c.getInt(3), c.getInt(4),
+                    c.getLong(5)) : null;
         }
     }
 

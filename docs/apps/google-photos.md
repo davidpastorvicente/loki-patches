@@ -36,7 +36,7 @@ Tap **Favourites** or **In any album** once to show matching items, again to sho
 
 Before moving an original to Trash, Loki verifies that the uploaded copy is free, that the capture time matches to the second, and that photo or video resolution has not decreased. It also checks favourites, album memberships, and non-empty descriptions. Restoring these is supported on Photos `8.4.0.1038368332`; if Loki cannot preserve or verify them, it keeps the original. People tags are not copied. The resolution check does not compare compression or image detail at the same dimensions.
 
-For photos and videos, Loki also checks that the original local capture time and UTC offset are preserved. For JPEGs on Android 11 and later, it writes those values to EXIF before uploading.
+For photos and videos, Loki also checks that the original local capture time and UTC offset are preserved. For JPEGs on Android 11 and later, it writes those values to EXIF before uploading. If the uploaded copy has a different date, time or offset, Loki uses the Google Photos date edit on the free copy and verifies the synced result before moving the original to Trash. This correction is supported on Photos `8.4.0.1038368332` and does not re-encode the file.
 
 Loki uses the filename stored by Google Photos when available. If it has no stored filename and no local filename to use, it generates a name from the capture date. If another staged file has the same name, Loki uses a separate folder so Android does not add a suffix.
 
