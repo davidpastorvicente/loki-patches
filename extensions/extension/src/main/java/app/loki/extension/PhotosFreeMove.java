@@ -58,6 +58,7 @@ public final class PhotosFreeMove {
     /** Maximum items in flight at once, to bound the number of copies on the phone. */
     static final int BATCH = 50;
     private static final int COPY_WORKERS = 3;
+    private static final String ORIGINAL_TRASHED = "Old copy in Trash";
 
     private static final String[] STEP = {"Waiting", "Copied", "Indexed by Photos", "Uploading", "Free copy confirmed",
             "Done", "Stopped"};
@@ -154,6 +155,7 @@ public final class PhotosFreeMove {
             j.since = o.optLong("since");
             j.state = o.optInt("state");
             j.note = o.optString("note");
+            if (j.note.startsWith(ORIGINAL_TRASHED + ": empty Trash")) j.note = ORIGINAL_TRASHED;
             j.favoriteAction = o.optLong("favoriteAction");
             j.favoriteVersion = o.optLong("favoriteVersion", -1);
             return j;
@@ -749,7 +751,7 @@ public final class PhotosFreeMove {
             for (Job j : e.getValue()) {
                 j.readyToTrash = false;
                 if (ok) {
-                    finishTrashed(context, j, "Old copy in Trash: empty Trash to get " + PhotosLibrary.size(j.chargedBytes) + " back");
+                    finishTrashed(context, j, ORIGINAL_TRASHED);
                 } else if (now - j.since > SETTLE + INDEX_WAIT) {
                     fail(j, "Free copy is up, but the old copy could not be trashed: " + PhotosInternals.lastError
                             + ". Delete the old one in Photos yourself.");
