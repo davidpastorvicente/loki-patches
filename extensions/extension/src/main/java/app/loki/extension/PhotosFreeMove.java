@@ -37,7 +37,7 @@ import java.util.concurrent.TimeUnit;
  *
  * Per item, in order, never skipping a check:
  * 1. Copy the file on this phone, or request the original through Photos' media provider if it is cloud-only.
- * 2. Verify the file's resolution and write the original's UTC capture time to videos before tagging the copy.
+ * 2. Verify resolution and preserve the original capture metadata before tagging the copy.
  * 3. Save it to Pictures/Loki free copies.
  * 4. Wait for Photos to index it, then start Photos' own "Back up now" for it.
  * 5. Wait until Google lists the copy with quota_charged_bytes = 0, and still 0 two minutes later.
@@ -99,7 +99,7 @@ public final class PhotosFreeMove {
         public int local;
         public long bytes;
         public long chargedBytes;
-        long sourceUtc;
+        long sourceUtc, sourceWall;
         int sourceWidth, sourceHeight;
         boolean photoResolutionChecked;
         public boolean video;
@@ -123,7 +123,8 @@ public final class PhotosFreeMove {
             return new JSONObject().put("account", account).put("dedupKey", dedupKey).put("name", name)
                     .put("sourceUri", sourceUri).put("fromCloud", fromCloud)
                     .put("origUri", origUri).put("origPath", origPath).put("origName", origName).put("local", local).put("bytes", bytes).put("chargedBytes", chargedBytes)
-                    .put("sourceUtc", sourceUtc).put("sourceWidth", sourceWidth).put("sourceHeight", sourceHeight)
+                    .put("sourceUtc", sourceUtc).put("sourceWall", sourceWall)
+                    .put("sourceWidth", sourceWidth).put("sourceHeight", sourceHeight)
                     .put("photoResolutionChecked", photoResolutionChecked)
                     .put("video", video).put("mime", mime).put("copyUri", copyUri)
                     .put("favoriteAction", favoriteAction).put("favoriteVersion", favoriteVersion)
@@ -145,6 +146,7 @@ public final class PhotosFreeMove {
             j.chargedBytes = o.optLong("chargedBytes");
             // Older jobs recorded the library's wall-clock timestamp, not a UTC instant.
             j.sourceUtc = o.optLong("sourceUtc");
+            j.sourceWall = o.optLong("sourceWall");
             j.sourceWidth = o.optInt("sourceWidth");
             j.sourceHeight = o.optInt("sourceHeight");
             j.photoResolutionChecked = o.optBoolean("photoResolutionChecked");
@@ -510,6 +512,7 @@ public final class PhotosFreeMove {
             Job prepared = result.prepared;
             if (prepared != null) {
                 job.sourceUtc = prepared.sourceUtc;
+                job.sourceWall = prepared.sourceWall;
                 job.sourceWidth = prepared.sourceWidth;
                 job.sourceHeight = prepared.sourceHeight;
                 job.photoResolutionChecked = prepared.photoResolutionChecked;
@@ -615,7 +618,8 @@ public final class PhotosFreeMove {
                     int originalHeight = old == null ? j.sourceHeight : old.height;
                     if (!checkCloudResolution(j, originalWidth, originalHeight, copy, now)) return j.state == FAILED;
                     long originalTime = old == null ? j.sourceUtc : old.captureUtc;
-                    if (!preserveCaptureTime(j, originalTime, copy.captureUtc, now)) return j.state == FAILED;
+                    long originalWall = old == null ? j.sourceWall : old.captureWall;
+                    if (!preserveCaptureTime(j, originalTime, originalWall, copy, now)) return j.state == FAILED;
                     if (old == null) {
                         finishTrashed(context, j, "The old copy was already gone");
                         return true;
@@ -646,27 +650,27 @@ public final class PhotosFreeMove {
         return false;
     }
 
-    private static boolean preserveCaptureTime(Job job, long original, long copy, long now) {
+    private static boolean preserveCaptureTime(Job job, long original, long originalWall, CloudCopy copy, long now) {
         // MP4 movie headers store whole seconds. A sub-second difference alone is not a date change.
-        if (sameCaptureSecond(original, copy)) return true;
+        boolean timeMatches = sameCaptureSecond(original, copy.captureUtc);
+        boolean wallMatches = sameCaptureSecond(originalWall, copy.captureWall);
+        if (timeMatches && wallMatches) return true;
         // The cloud record can lag behind indexing or a date correction made in Photos.
         if (now - job.since >= SETTLE + INDEX_WAIT) {
-            fail(job, original == 0 || copy == 0 ? "Could not verify the capture date; original kept"
-                    : "Capture time differs: original " + utcTime(original) + ", copy " + utcTime(copy) + "; original kept");
+            if (original == 0 || copy.captureUtc == 0 || originalWall == 0 || copy.captureWall == 0) {
+                fail(job, "Could not verify the capture date or timezone; original kept");
+            } else {
+                fail(job, "Capture time or timezone differs: original " + PhotosCaptureDates.describe(originalWall, original)
+                        + ", copy " + PhotosCaptureDates.describe(copy.captureWall, copy.captureUtc) + "; original kept");
+            }
         } else {
-            job.note = "Waiting to verify the capture date on the free copy";
+            job.note = "Waiting to verify the capture date and timezone on the free copy";
         }
         return false;
     }
 
     private static boolean sameCaptureSecond(long original, long copy) {
         return original != 0 && copy != 0 && Math.floorDiv(original, 1000L) == Math.floorDiv(copy, 1000L);
-    }
-
-    private static String utcTime(long millis) {
-        java.text.SimpleDateFormat format = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss 'UTC'", Locale.ROOT);
-        format.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
-        return format.format(new java.util.Date(millis));
     }
 
     private static boolean preserveMetadata(Context context, Job j, long now) {
@@ -905,6 +909,10 @@ public final class PhotosFreeMove {
                 throw new IOException("Could not read the original resolution; original kept");
             }
             j.sourceUtc = original.captureUtc;
+            j.sourceWall = original.captureWall;
+            if (PhotosCaptureDates.offset(j.sourceWall, j.sourceUtc) == null) {
+                throw new IOException("Could not read the original capture timezone; original kept");
+            }
             j.sourceWidth = original.width;
             j.sourceHeight = original.height;
         }
@@ -948,6 +956,9 @@ public final class PhotosFreeMove {
                     throw new IOException("Could not read the photo resolution from the file; original kept");
                 }
                 verifyStagedResolution(j, bounds.outWidth, bounds.outHeight);
+                if ("image/jpeg".equals(bounds.outMimeType)) {
+                    PhotosCaptureDates.writeJpegCaptureTime(stage, j.sourceWall, j.sourceUtc);
+                }
                 j.photoResolutionChecked = true;
             }
             if (!PhotosDedupBreaker.tag(stage, "loki-free:" + j.dedupKey)) {
@@ -1007,7 +1018,7 @@ public final class PhotosFreeMove {
 
     private static boolean hasCheckedSource(Job job) {
         return job.sourceUtc != 0 && hasResolution(job.sourceWidth, job.sourceHeight)
-                && (job.video || job.photoResolutionChecked);
+                && (job.video || (job.sourceWall != 0 && job.photoResolutionChecked));
     }
 
     private static boolean atLeastResolution(int width, int height, int originalWidth, int originalHeight) {
@@ -1084,12 +1095,13 @@ public final class PhotosFreeMove {
     }
 
     private static final class CloudCopy {
-        final long chargedBytes, captureUtc;
+        final long chargedBytes, captureUtc, captureWall;
         final int width, height;
 
-        CloudCopy(long chargedBytes, long captureUtc, int width, int height) {
+        CloudCopy(long chargedBytes, long captureUtc, long captureWall, int width, int height) {
             this.chargedBytes = chargedBytes;
             this.captureUtc = captureUtc;
+            this.captureWall = captureWall;
             this.width = width;
             this.height = height;
         }
@@ -1126,10 +1138,10 @@ public final class PhotosFreeMove {
                 + (columns.contains("trash_timestamp") ? " AND COALESCE(trash_timestamp, 0) = 0" : "");
         String canonical = columns.contains("is_canonical") ? "r.is_canonical DESC, " : "";
         try (Cursor c = db.rawQuery("SELECT (SELECT MAX(COALESCE(quota_charged_bytes, 0)) FROM remote_media WHERE "
-                + filter + "), m.utc_timestamp, r.width, r.height FROM (SELECT * FROM remote_media WHERE " + filter
+                + filter + "), m.utc_timestamp, r.capture_timestamp, r.width, r.height FROM (SELECT * FROM remote_media WHERE " + filter
                 + ") r LEFT JOIN media m ON m.dedup_key = r.dedup_key ORDER BY " + canonical
                 + "(NULLIF(r.collection_id, '') IS NULL) DESC, r._id ASC LIMIT 1", new String[]{dedupKey, dedupKey})) {
-            return c.moveToFirst() ? new CloudCopy(c.getLong(0), c.getLong(1), c.getInt(2), c.getInt(3)) : null;
+            return c.moveToFirst() ? new CloudCopy(c.getLong(0), c.getLong(1), c.getLong(2), c.getInt(3), c.getInt(4)) : null;
         }
     }
 
