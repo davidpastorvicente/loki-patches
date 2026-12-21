@@ -122,8 +122,8 @@ public final class PhotosCarry {
                 ? "COALESCE(NULLIF(r.remote_media_key, ''), r.media_key)" : "r.media_key";
         String version = remote.contains("version") ? "r.version" : "0";
         String filename = remote.contains("filename") ? "CASE WHEN TRIM(r.filename) <> '' THEN r.filename END" : "NULL";
+        // Only the description the user typed. Photos keeps other captions separately and does not show them as one.
         String description = remote.contains("user_specified_caption") ? "r.user_specified_caption" : "NULL";
-        if (remote.contains("caption")) description = "COALESCE(" + description + ", r.caption)";
         String where = key != null ? " AND r.dedup_key = ?" : "";
         String[] args = key == null ? null : new String[]{key};
         Map<String, Metadata> byMediaKey = new HashMap<>();
