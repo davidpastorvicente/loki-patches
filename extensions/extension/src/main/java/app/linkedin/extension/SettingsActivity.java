@@ -2095,6 +2095,7 @@ public class SettingsActivity extends Activity {
     private PickerFilter pickFavorites = PickerFilter.ALL;
     private PickerFilter pickAlbumMembership = PickerFilter.ALL;
     private String pickAlbum;
+    private String pickType;
     private boolean exportingPhotosCsv;
 
     private enum PickerFilter {
@@ -2137,9 +2138,13 @@ public class SettingsActivity extends Activity {
         int inAlbums = 0;
         int noAlbums = 0;
         int unresolvedAlbums = 0;
+        Map<String, Integer> types = new java.util.TreeMap<>();
         for (app.loki.extension.PhotosLibrary.Item item : a.largest) {
             if (item.dedupKey == null || (item.uri == null && item.mediaKey == null)) continue;
             all.add(item);
+            String type = fileType(item.name);
+            Integer typeCount = types.get(type);
+            types.put(type, typeCount == null ? 1 : typeCount + 1);
             if (item.uri != null) here++;
             if (item.metadata != null) {
                 if (item.metadata.favorite) favorites++;
@@ -2153,11 +2158,13 @@ public class SettingsActivity extends Activity {
             }
         }
         if (pickAlbum != null && !albums.containsKey(pickAlbum)) pickAlbum = null;
+        if (pickType != null && !types.containsKey(pickType)) pickType = null;
         String q = pickQuery.trim().toLowerCase(Locale.ROOT);
         List<app.loki.extension.PhotosLibrary.Item> items = new ArrayList<>();
         for (app.loki.extension.PhotosLibrary.Item item : all) {
             if (pickWhere == 1 && item.uri == null) continue;
             if (pickWhere == 2 && item.uri != null) continue;
+            if (pickType != null && !pickType.equals(fileType(item.name))) continue;
             app.loki.extension.PhotosCarry.Metadata metadata = item.metadata;
             if (!pickFavorites.matches(metadata == null ? null : metadata.favorite)) continue;
             if (pickAlbumMembership != PickerFilter.ALL) {
@@ -2248,6 +2255,10 @@ public class SettingsActivity extends Activity {
                 }),
                 photosChip(pickAlbum == null ? "Choose album" : tr("Album") + ": " + albums.get(pickAlbum),
                         pickAlbum != null, () -> choosePickAlbum(albums))));
+        content.addView(photosChips(
+                photosChip(pickType == null ? "Choose file type" : tr("File type") + ": " + typeLabel(pickType)
+                                + " " + types.get(pickType),
+                        pickType != null, () -> choosePickType(types))));
         if (unresolvedAlbums > 0) {
             TextView note = photosMuted(f("Album membership could not be verified for %1$s charged items.",
                     String.valueOf(unresolvedAlbums)));
@@ -2308,6 +2319,34 @@ public class SettingsActivity extends Activity {
                 });
             }, "loki-photos-thumbs").start();
         }
+    }
+
+    /** The extension of a file name in upper case, so IMG_1.HEIC and IMG_2.heic share one type; "" without one. */
+    private static String fileType(String name) {
+        if (name == null) return "";
+        int dot = name.lastIndexOf('.');
+        return dot < 0 || dot == name.length() - 1 ? "" : name.substring(dot + 1).toUpperCase(Locale.ROOT);
+    }
+
+    private String typeLabel(String type) {
+        return type.isEmpty() ? tr("No extension") : type;
+    }
+
+    private void choosePickType(Map<String, Integer> types) {
+        if (types.isEmpty()) {
+            toast("No file types found in the charged items");
+            return;
+        }
+        List<String> keys = new ArrayList<>(types.keySet());
+        String[] names = new String[keys.size() + 1];
+        names[0] = tr("All file types");
+        for (int i = 0; i < keys.size(); i++) names[i + 1] = typeLabel(keys.get(i)) + " " + types.get(keys.get(i));
+        tinted(ask("Choose file type").setSingleChoiceItems(names, keys.indexOf(pickType) + 1, (dialog, choice) -> {
+            pickType = choice == 0 ? null : keys.get(choice - 1);
+            pickShown = 30;
+            dialog.dismiss();
+            refresh();
+        }).show());
     }
 
     private void choosePickAlbum(Map<String, String> albums) {
