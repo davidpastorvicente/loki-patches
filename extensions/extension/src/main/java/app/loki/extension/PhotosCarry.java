@@ -198,7 +198,7 @@ public final class PhotosCarry {
             Metadata replacement = requireItem(db, copy);
             if (source.incompleteAlbums) throw new IllegalStateException("Some original album memberships could not be resolved");
             return (!source.favorite || (replacement.favorite && replacement.cloudVersion > previousFavoriteVersion))
-                    && replacement.albums.keySet().containsAll(source.albums.keySet());
+                    && albumsToRestore(db, original, source, replacement).isEmpty();
         }
     }
 
@@ -249,19 +249,46 @@ public final class PhotosCarry {
     }
 
     static void restoreAlbums(Context context, int account, String original, String copy) throws Exception {
-        Metadata source;
         Metadata replacement;
+        List<Album> albums;
         try (SQLiteDatabase db = PhotosFreeMove.open(context, account)) {
-            source = requireItem(db, original);
+            Metadata source = requireItem(db, original);
             replacement = requireItem(db, copy);
+            albums = albumsToRestore(db, original, source, replacement);
         }
-        for (Album album : source.albums.values()) {
-            if (!replacement.albums.containsKey(album.key)) {
-                if (!album.regular) throw new IllegalStateException("A sharing-only collection cannot be restored automatically");
-                PhotosInternals.addCopyToAlbum(context, account, album.key,
-                        album.shared ? replacement.remoteKey : replacement.mediaKey, album.shared);
+        for (Album album : albums) {
+            if (!album.regular) throw new IllegalStateException("A sharing-only collection cannot be restored automatically");
+            PhotosInternals.addCopyToAlbum(context, account, album.key,
+                    album.shared ? replacement.remoteKey : replacement.mediaKey, album.shared);
+        }
+    }
+
+    private static List<Album> albumsToRestore(SQLiteDatabase db, String original, Metadata source, Metadata replacement) {
+        Map<String, Album> missing = new LinkedHashMap<>(source.albums);
+        missing.keySet().removeAll(replacement.albums.keySet());
+        boolean sharedAlbumMissing = false;
+        for (Album album : missing.values()) sharedAlbumMissing |= album.shared && album.regular;
+        if (sharedAlbumMissing) {
+            Set<String> shared = PhotosLibrary.columns(db, "shared_media");
+            Set<String> envelopes = PhotosLibrary.columns(db, "envelopes");
+            if (shared.contains("owner_media_key") && shared.contains("is_hidden") && envelopes.contains("viewer_actor_id")) {
+                // Photos' shared-media owner and envelope viewer are actor IDs. A different actor's live,
+                // visible row with the original dedup key survives trashing the viewer's library copy.
+                String alive = shared.contains("trash_timestamp") ? " AND COALESCE(s.trash_timestamp, 0) = 0" : "";
+                try (Cursor c = db.rawQuery("SELECT s.collection_id FROM shared_media s"
+                        + " JOIN envelopes e ON e.media_key = s.collection_id"
+                        + " WHERE s.dedup_key = ? AND s.state = 0 AND s.is_hidden = 0" + alive
+                        + " AND NULLIF(s.owner_media_key, '') IS NOT NULL AND NULLIF(e.viewer_actor_id, '') IS NOT NULL"
+                        + " AND s.owner_media_key <> e.viewer_actor_id", new String[]{original})) {
+                    while (c.moveToNext()) {
+                        String key = c.getString(0);
+                        Album album = missing.get(key);
+                        if (album != null && album.shared && album.regular) missing.remove(key);
+                    }
+                }
             }
         }
+        return new ArrayList<>(missing.values());
     }
 
     private static Metadata requireItem(SQLiteDatabase db, String key) {
