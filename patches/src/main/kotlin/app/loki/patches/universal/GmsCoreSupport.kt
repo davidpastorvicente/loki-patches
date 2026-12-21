@@ -782,6 +782,7 @@ private fun BytecodePatchContext.spoofPlacesIdentity(packageName: String, sha1: 
         implementation?.instructions?.any { it.stringConstant() == "X-Places-Android-Sdk" } == true
     val holders = mutableListOf<ClassDef>()
     classDefForEach { classDef -> if (classDef.methods.any { it.isPlacesHeaders() }) holders += classDef }
+    var rewritten = 0
     holders.forEach { classDef ->
         mutableClassDefBy(classDef).methods.filter { it.isPlacesHeaders() }.forEach { method ->
             val code = method.implementation?.instructions?.toList() ?: return@forEach
@@ -797,8 +798,17 @@ private fun BytecodePatchContext.spoofPlacesIdentity(packageName: String, sha1: 
                 } ?: return@forEach
                 val register = (code[put] as FiveRegisterInstruction).registerE
                 method.addInstructions(put, "const-string ${method.registerName(register)}, \"$value\"")
+                rewritten++
             }
         }
+    }
+    // Apps without the Places SDK have no such method. One that has it but changed shape would otherwise fail
+    // silently with REQUEST_DENIED on every place search.
+    if (holders.isNotEmpty() && rewritten < values.size) {
+        java.util.logging.Logger.getLogger("Loki").warning(
+            "GmsCore support: Places headers changed in this app version ($rewritten of ${values.size} rewritten); " +
+                "place search may be refused",
+        )
     }
 }
 
