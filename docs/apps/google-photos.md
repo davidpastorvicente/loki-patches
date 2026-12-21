@@ -30,13 +30,13 @@
 
 ## Moving charged items to free storage
 
-In **Storage audit**, you can filter charged items by favourite status, album or file type, and export the filtered list with **Export CSV**. **Album diagnostics** reports unresolved memberships and sharing-only collections from the local library cache.
+On the **Make photos free** page (**Backup & storage** › **Make them free**), you can filter charged items by favourite status, album or file type, and export the filtered list with **Export CSV**. **Album diagnostics** reports unresolved memberships and sharing-only collections from the local library cache.
 
 Tap **Favourites** or **In any album** once to show matching items, again to show **Non-favourites** or **In no album**, and a third time to clear that filter. Items with unknown status are excluded when that filter is active. Choosing a specific album replaces the album membership filter. **Choose file type** lists each extension, such as HEIC or MP4, with its number of charged items, and combines with the other filters.
 
 Before moving an original to Trash, Loki verifies that the uploaded copy is free, that the capture time matches to the second, and that photo or video resolution has not decreased. It also checks favourites, album memberships, and non-empty descriptions. Restoring these is supported on Photos `8.4.0.1038368332`; if Loki cannot preserve or verify them, it keeps the original. People tags are not copied. The resolution check does not compare compression or image detail at the same dimensions.
 
-Loki lists a shared album for an item only when you added it to that album. When another member added the same photo or video and you have a separate copy in your library, Loki does not list that album for your copy or add your free copy to it, and the member's entry stays in place. It still restores your other album memberships. Shared-album membership does not determine whether your separate library copy counts against storage.
+Loki lists a shared album for an item only when you added it to that album. When another member added the same photo or video and you have a separate copy in your library, Loki does not list that album for your copy or add your free copy to it, and the member's entry stays in place. If you and another member both added the same photo or video to a shared album, Loki keeps the other member's entry and does not add your free copy to that album. It still restores your other album memberships. Shared-album membership does not determine whether your separate library copy counts against storage.
 
 For photos and videos, Loki also checks that the original local capture time and UTC offset are preserved. For JPEGs on Android 11 and later, it writes those values to EXIF before uploading, except for JPEGs with a gain map such as Ultra HDR, whose EXIF is left unchanged. For videos, it sets the creation time in the file. If the uploaded copy has a different date, time or offset, Loki uses the Google Photos date edit on the free copy and verifies the synced result before moving the original to Trash. This correction is supported on Photos `8.4.0.1038368332` and does not re-encode the file.
 
