@@ -1238,6 +1238,7 @@ public final class PhotosFreeMove {
         boolean retrieveOriginal = j.fromCloud && !j.video && (cloudPng || expectedHeifMime != null || j.exportedStill)
                 && PhotosInternals.hasMappedBindings(context);
         boolean originalHasMotion;
+        long originalSize, originalDuration;
         try (SQLiteDatabase db = open(context, j.account)) {
             CloudCopy original = readCloudCopy(db, j.dedupKey);
             if (original == null || original.captureUtc == 0) {
@@ -1247,6 +1248,8 @@ public final class PhotosFreeMove {
                 throw new IOException("Could not read the original resolution; original kept");
             }
             originalHasMotion = original.motionPhoto;
+            originalSize = original.sizeBytes;
+            originalDuration = original.duration;
             if (expectedHeifMime != null && originalHasMotion) {
                 if (!retrieveOriginal) throw new IOException(MOTION_HEIF_KEPT);
                 j.exportedStill = true;
@@ -1291,7 +1294,8 @@ public final class PhotosFreeMove {
             }
             if (retrieveOriginal) still = stillFromDownload(context, stage, j.name, cloudPng);
             if (j.video) {
-                verifyVideoResolution(stage, j);
+                verifyVideoResolution(stage, j, originalDuration);
+                if (j.fromCloud) verifyVideoSize(stage, originalSize);
                 PhotosVideoDates.writeCaptureTime(stage, j.sourceUtc);
             } else {
                 BitmapFactory.Options bounds = new BitmapFactory.Options();
@@ -1301,6 +1305,7 @@ public final class PhotosFreeMove {
                     throw new IOException("Could not read the photo resolution from the file; original kept");
                 }
                 verifyStagedResolution(j, bounds.outWidth, bounds.outHeight);
+                verifyCompleteImage(still, bounds.outWidth, bounds.outHeight);
                 usePhotoFormat(j, bounds.outMimeType, expectedHeifMime, cloudPng, retrieveOriginal, originalHasMotion);
                 if (needsExactStill(j) && !atLeastResolution(j.sourceWidth, j.sourceHeight, bounds.outWidth, bounds.outHeight)) {
                     throw new IOException("The downloaded still has different dimensions; original kept");
@@ -1431,10 +1436,17 @@ public final class PhotosFreeMove {
                 if (status != HttpsURLConnection.HTTP_OK) {
                     throw new IOException("Photos original photo download returned HTTP " + status);
                 }
-                expectedLength = connection.getContentLength();
+                expectedLength = contentLength(connection);
             }
             checkCopyRunning();
-            try (InputStream in = connection == null ? context.getContentResolver().openInputStream(source) : connection.getInputStream();
+            android.content.res.AssetFileDescriptor file = null;
+            if (connection == null) {
+                // The same call openInputStream makes; it also reports the file's length when the provider knows it.
+                file = context.getContentResolver().openAssetFileDescriptor(source, "r");
+                if (file != null) expectedLength = file.getLength();
+            }
+            try (android.content.res.AssetFileDescriptor closing = file;
+                 InputStream in = connection == null ? (file == null ? null : file.createInputStream()) : connection.getInputStream();
                  OutputStream out = new FileOutputStream(stage)) {
                 if (in == null) throw new IOException(job.fromCloud ? "Photos could not download the original from Google"
                         : "The original could not be opened");
@@ -1442,6 +1454,16 @@ public final class PhotosFreeMove {
             }
         } finally {
             if (connection != null) connection.disconnect();
+        }
+    }
+
+    /** The 64-bit Content-Length; URLConnection#getContentLength is an int and overflows above 2 GB. */
+    private static long contentLength(HttpsURLConnection connection) {
+        String header = connection.getHeaderField("Content-Length");
+        try {
+            return header == null ? -1 : Long.parseLong(header.trim());
+        } catch (NumberFormatException error) {
+            return -1;
         }
     }
 
@@ -1455,7 +1477,9 @@ public final class PhotosFreeMove {
             copied += count;
         }
         if (copied == 0) throw new IOException("The original is empty");
-        if (expectedLength >= 0 && copied != expectedLength) throw new IOException("The original photo download was incomplete");
+        if (expectedLength >= 0 && copied != expectedLength) {
+            throw new IOException("The download was incomplete (" + copied + " of " + expectedLength + " bytes); original kept");
+        }
     }
 
     static void checkCopyRunning() throws IOException {
@@ -1475,19 +1499,63 @@ public final class PhotosFreeMove {
         return request.build();
     }
 
-    private static void verifyVideoResolution(File stage, Job job) throws IOException {
+    private static void verifyVideoResolution(File stage, Job job, long originalDuration) throws IOException {
         MediaMetadataRetriever media = new MediaMetadataRetriever();
         int width, height;
+        long duration;
         try {
             media.setDataSource(stage.getAbsolutePath());
             width = Integer.parseInt(media.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
             height = Integer.parseInt(media.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
+            String length = media.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+            duration = length == null ? 0 : Long.parseLong(length);
         } catch (RuntimeException error) {
             throw new IOException("Could not read the video resolution from the file; original kept", error);
         } finally {
             media.release();
         }
         verifyStagedResolution(job, width, height);
+        if (originalDuration > 0 && !sameDuration(duration, originalDuration)) {
+            throw new IOException("The video is " + seconds(duration) + " long instead of " + seconds(originalDuration)
+                    + "; nothing uploaded, original kept");
+        }
+    }
+
+    /** Within a second or 1%. Photos' duration is read as milliseconds, or as seconds when it clearly is. */
+    static boolean sameDuration(long fileMillis, long original) {
+        if (fileMillis <= 0) return false;
+        long tolerance = Math.max(1000, original / 100);
+        if (Math.abs(fileMillis - original) <= tolerance) return true;
+        return original < 100_000 && Math.abs(fileMillis - original * 1000) <= Math.max(1000, original * 10);
+    }
+
+    private static String seconds(long millis) {
+        return String.format(Locale.ROOT, "%.1f s", millis / 1000.0);
+    }
+
+    /** Photos may offer a re-encoded stream at the same resolution; it would replace the original with less detail. */
+    private static void verifyVideoSize(File stage, long originalSize) throws IOException {
+        if (originalSize > 0 && stage.length() < originalSize - originalSize / 10) {
+            throw new IOException("Photos downloaded " + PhotosLibrary.size(stage.length()) + " instead of the original "
+                    + PhotosLibrary.size(originalSize) + ", probably a converted video; nothing uploaded, original kept");
+        }
+    }
+
+    /** A full decode, so a cut-off or damaged download is not uploaded in place of the original. */
+    private static void verifyCompleteImage(File still, int width, int height) throws IOException {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.P) return;
+        int sample = Math.max(1, Math.max(width, height) / 2048);
+        try {
+            android.graphics.Bitmap bitmap = android.graphics.ImageDecoder.decodeBitmap(
+                    android.graphics.ImageDecoder.createSource(still), (decoder, info, source) -> {
+                        decoder.setTargetSampleSize(sample);
+                        decoder.setAllocator(android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE);
+                        decoder.setOnPartialImageListener(error -> false);
+                    });
+            bitmap.recycle();
+        } catch (IOException | RuntimeException error) {
+            throw new IOException("The downloaded photo is incomplete or damaged; nothing uploaded, original kept", error);
+        }
     }
 
     private static void verifyStagedResolution(Job job, int width, int height) throws IOException {
@@ -1630,6 +1698,7 @@ public final class PhotosFreeMove {
         final boolean motionPhoto;
         final String filename;
         final boolean hasHdrGainMap;
+        long sizeBytes, duration;
 
         CloudCopy(long chargedBytes, long captureUtc, long captureWall, int width, int height, long cloudVersion, boolean motionPhoto,
                   String filename, boolean hasHdrGainMap) {
@@ -1716,14 +1785,20 @@ public final class PhotosFreeMove {
                 ? "(SELECT MAX(is_micro_video) FROM remote_media WHERE dedup_key = r.dedup_key AND " + active + ")" : "0";
         String filename = columns.contains("filename") ? "r.filename" : "NULL";
         String gainMap = columns.contains("gainmap_present") ? "r.gainmap_present" : "0";
+        String sizeBytes = columns.contains("size_bytes") ? "r.size_bytes" : "0";
+        String duration = columns.contains("duration") ? "r.duration" : "0";
         try (Cursor c = db.rawQuery("SELECT (SELECT MAX(COALESCE(quota_charged_bytes, 0)) FROM remote_media WHERE "
                 + filter + "), m.utc_timestamp, r.capture_timestamp, r.width, r.height, " + version + ", " + motion
-                + ", " + filename + ", " + gainMap
+                + ", " + filename + ", " + gainMap + ", " + sizeBytes + ", " + duration
                 + " FROM (SELECT * FROM remote_media WHERE " + filter
                 + ") r LEFT JOIN media m ON m.dedup_key = r.dedup_key ORDER BY " + canonical
                 + "(NULLIF(r.collection_id, '') IS NULL) DESC, r._id ASC LIMIT 1", new String[]{dedupKey, dedupKey})) {
-            return c.moveToFirst() ? new CloudCopy(c.getLong(0), c.getLong(1), c.getLong(2), c.getInt(3), c.getInt(4),
-                    c.getLong(5), c.getInt(6) != 0, c.getString(7), c.getInt(8) > 0) : null;
+            if (!c.moveToFirst()) return null;
+            CloudCopy copy = new CloudCopy(c.getLong(0), c.getLong(1), c.getLong(2), c.getInt(3), c.getInt(4),
+                    c.getLong(5), c.getInt(6) != 0, c.getString(7), c.getInt(8) > 0);
+            copy.sizeBytes = c.isNull(9) ? 0 : c.getLong(9);
+            copy.duration = c.isNull(10) ? 0 : c.getLong(10);
+            return copy;
         }
     }
 
