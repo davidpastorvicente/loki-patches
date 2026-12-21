@@ -2484,8 +2484,10 @@ public class SettingsActivity extends Activity {
         if (!old.isEmpty()) {
             LinearLayout clean = photosCard();
             clean.addView(photosTitle("Old phone files", String.valueOf(old.size()), chargedColor(), true));
+            boolean keep = app.loki.extension.LokiSwitches.get(this, app.loki.extension.PhotosFreeMove.KEEP);
             clean.addView(photosMuted("Their free copies are confirmed. The old files go to the phone's Trash (kept 30 "
-                    + "days), and each free copy takes the old file's folder and name."));
+                    + "days), " + (keep ? "and each free copy takes the old file's folder and name."
+                    : "and the free copies stay in Google Photos only.")));
             clean.addView(photosButtons(photosButton("Finish", true, () -> trashOldFiles(old))));
             content.addView(clean);
             askTrashOnce(old);
@@ -2690,9 +2692,12 @@ public class SettingsActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQUEST_TRASH_OLD) {
             new Thread(() -> {
+                boolean keep = app.loki.extension.LokiSwitches.get(this, app.loki.extension.PhotosFreeMove.KEEP);
                 int n = app.loki.extension.PhotosFreeMove.oldPhoneFilesTrashed(this);
                 runOnUiThread(() -> {
-                    if (n > 0) toast(n + (n == 1 ? " old file" : " old files") + " moved to the phone's Trash");
+                    if (n > 0) toast(n + (n == 1 ? " item " : " items ") + (keep ? "replaced on the phone by "
+                            + (n == 1 ? "its free copy" : "their free copies") : "now only in Google Photos, free")
+                            + " (old " + (n == 1 ? "file" : "files") + " in the phone's Trash)");
                     refresh();
                 });
             }, "loki-photos-old-files").start();
