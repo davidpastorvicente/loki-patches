@@ -163,8 +163,15 @@ public final class PhotosLibrary {
         return out;
     }
 
+    /** Photos' capture_timestamp is the local clock reading stored as if it were UTC, so it is shown in UTC. */
     public static String day(long millis) {
-        return millis <= 0 ? "unknown date" : new SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(new Date(millis));
+        return millis <= 0 ? "unknown date" : captureFormat("d MMM yyyy", Locale.getDefault()).format(new Date(millis));
+    }
+
+    static SimpleDateFormat captureFormat(String pattern, Locale locale) {
+        SimpleDateFormat format = new SimpleDateFormat(pattern, locale);
+        format.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+        return format;
     }
 
     public static String size(long bytes) {
@@ -176,7 +183,7 @@ public final class PhotosLibrary {
 
     private static int year(long millis) {
         if (millis <= 0) return 0;
-        Calendar calendar = Calendar.getInstance();
+        Calendar calendar = Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"));
         calendar.setTimeInMillis(millis);
         return calendar.get(Calendar.YEAR);
     }
@@ -759,7 +766,7 @@ public final class PhotosLibrary {
                     String name = raw.metadata == null ? null : raw.metadata.filename;
                     if (name == null && here) name = raw.local.name;
                     if (name == null) {
-                        name = (raw.video ? "VID_" : "IMG_") + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT)
+                        name = (raw.video ? "VID_" : "IMG_") + captureFormat("yyyyMMdd_HHmmss", Locale.ROOT)
                                 .format(new Date(raw.time)) + extension(raw.mime, raw.video);
                     }
                     item.name = name;

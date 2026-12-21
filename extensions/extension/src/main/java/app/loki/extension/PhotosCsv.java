@@ -81,7 +81,7 @@ public final class PhotosCsv {
     }
 
     static void write(OutputStream stream, List<PhotosLibrary.Item> items) throws IOException {
-        SimpleDateFormat date = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+        SimpleDateFormat date = PhotosLibrary.captureFormat("yyyy-MM-dd", Locale.US);
         try (BufferedWriter csv = new BufferedWriter(new OutputStreamWriter(stream, StandardCharsets.UTF_8))) {
             csv.write("\uFEFFfilename,date_shown,size_value,size_unit,on_this_phone,in_google_photos,quota_charged_bytes,"
                     + "is_favorite,in_album,album_names\r\n");
