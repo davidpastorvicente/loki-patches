@@ -70,9 +70,11 @@ def check_apps():
     """Each app in apps.json needs a docs page and an icon; the bundle description must name it."""
     manifest = read(os.path.join(ROOT, "apps.json"))
     data = json.loads(manifest)
+    # The bundle's own build file, and its patches.about block only: other .kts files, and a task in this one, have
+    # descriptions too, and which one a directory walk reaches last differs between Windows and the Linux runner.
     bundle_config = "patches/build.gradle.kts"
     build = read(os.path.join(ROOT, bundle_config))
-    match = re.search(r'patches\s*\{\s*about\s*\{[^}]*?\bdescription\s*=\s*"([^"]+)"', build)
+    match = re.search(r'\babout\s*\{.*?\bdescription\s*=\s*"([^"]+)"', build, re.S)
     if not match:
         fail("bundle description", bundle_config, "no description in patches.about")
     description = match.group(1).lower() if match else ""
