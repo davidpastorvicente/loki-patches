@@ -1090,12 +1090,15 @@ public final class PhotosFreeMove {
                 }
             }
         }
+        PhotosInternals.lastError = "";
         int started = PhotosInternals.backUpNow(context, job.account, java.util.Collections.singletonList(job.copyKey));
         if (started > 0) {
             job.state = UPLOADING;
             job.since = System.currentTimeMillis();
         } else if (now - job.since > INDEX_WAIT) {
-            fail(job, PhotosInternals.lastError);
+            String why = PhotosInternals.lastError;
+            fail(job, "Photos did not start uploading the copy" + (why.isEmpty() ? " (it found no library item for it)"
+                    : ": " + why) + "; original kept");
         } else {
             return false;
         }
