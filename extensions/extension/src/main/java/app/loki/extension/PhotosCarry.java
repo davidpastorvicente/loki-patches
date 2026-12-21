@@ -149,11 +149,18 @@ public final class PhotosCarry {
                 byMediaKey.put(c.getString(2), item);
             }
         }
-        try (Cursor c = db.rawQuery("SELECT dedup_key, media_key, collection_id FROM shared_media WHERE state = 0"
-                + (key == null ? "" : " AND dedup_key = ?"), args)) {
+        // Another member's entry in a shared album does not put your separate library copy in that album, even when
+        // both have the same content. Rows whose contributor or viewer is unknown are still counted.
+        Set<String> sharedColumns = PhotosLibrary.columns(db, "shared_media");
+        boolean knownOwners = sharedColumns.contains("owner_media_key") && envelopes.contains("viewer_actor_id");
+        String others = knownOwners ? "NULLIF(s.owner_media_key, '') IS NOT NULL AND NULLIF(e.viewer_actor_id, '') IS NOT NULL"
+                + " AND s.owner_media_key <> e.viewer_actor_id" : "0";
+        try (Cursor c = db.rawQuery("SELECT s.dedup_key, s.media_key, s.collection_id, " + others + " FROM shared_media s"
+                + (knownOwners ? " LEFT JOIN envelopes e ON e.media_key = s.collection_id" : "")
+                + " WHERE s.state = 0" + (key == null ? "" : " AND s.dedup_key = ?"), args)) {
             while (c.moveToNext()) {
                 Metadata item = items.get(c.getString(0));
-                if (item == null) continue;
+                if (item == null || c.getInt(3) != 0) continue;
                 putAlbum(item, collectionsByKey, c.getString(2), SHARED);
                 byMediaKey.put(c.getString(1), item);
             }
