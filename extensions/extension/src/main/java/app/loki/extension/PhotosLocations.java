@@ -39,6 +39,7 @@ final class PhotosLocations {
         Class<?> requestFactory = Class.forName("anpf");
         Object factory = Proxy.newProxyInstance(requestFactory.getClassLoader(), new Class<?>[]{requestFactory},
                 (proxy, method, args) -> {
+                    if (method.getDeclaringClass() == Object.class) return objectMethod(proxy, method, args);
                     if (!Collections.singletonList(copyKey).equals(args[1])) {
                         throw new IllegalStateException("Photos did not identify only the intended free copy");
                     }
@@ -91,6 +92,7 @@ final class PhotosLocations {
         CountDownLatch finished = new CountDownLatch(1);
         Object listener = Proxy.newProxyInstance(callback.getClassLoader(), new Class<?>[]{callback},
                 (proxy, method, args) -> {
+                    if (method.getDeclaringClass() == Object.class) return objectMethod(proxy, method, args);
                     places.set((List<?>) args[1]);
                     finished.countDown();
                     return null;
@@ -202,6 +204,14 @@ final class PhotosLocations {
         } catch (TimeoutException error) {
             result.cancel(true);
             throw new IOException("Google Photos timed out during " + operation, error);
+        }
+    }
+
+    private static Object objectMethod(Object proxy, java.lang.reflect.Method method, Object[] args) {
+        switch (method.getName()) {
+            case "equals": return proxy == args[0];
+            case "hashCode": return System.identityHashCode(proxy);
+            default: return proxy.getClass().getName();
         }
     }
 }

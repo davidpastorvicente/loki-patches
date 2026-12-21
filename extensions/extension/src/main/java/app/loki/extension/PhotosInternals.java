@@ -202,6 +202,7 @@ public final class PhotosInternals {
 
     /** Same PrepareDownload request Photos uses for its Download button, rather than its image renderer. */
     static String originalPhotoDownloadUrl(Context context, int account, Uri source) throws Exception {
+        requireMetadataBindings(context);
         List<String> segments = source.getPathSegments();
         Uri media = segments.size() > 2 ? Uri.parse(segments.get(2)) : Uri.EMPTY;
         List<String> mediaPath = media.getPathSegments();
