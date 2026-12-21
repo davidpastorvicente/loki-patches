@@ -186,13 +186,13 @@ public final class PhotosInternals {
         return null;
     }
 
-    private static void set(Object object, String name, Object value) throws Exception {
+    static void set(Object object, String name, Object value) throws Exception {
         field(object.getClass(), name).set(object, value);
     }
 
     // These argument layouts were checked against the installed 8.4.0.1038368332 APK.
     // A different release must be mapped and verified before enabling its write actions.
-    private static void requireMetadataBindings(Context context) throws Exception {
+    static void requireMetadataBindings(Context context) throws Exception {
         if (!hasMappedBindings(context)) throw new IllegalStateException("Metadata writes are unsupported on this Photos version");
     }
 
@@ -340,7 +340,7 @@ public final class PhotosInternals {
         }
     }
 
-    private static Field field(Class<?> type, String name) throws NoSuchFieldException {
+    static Field field(Class<?> type, String name) throws NoSuchFieldException {
         for (Class<?> c = type; c != null; c = c.getSuperclass()) {
             try {
                 Field f = c.getDeclaredField(name);

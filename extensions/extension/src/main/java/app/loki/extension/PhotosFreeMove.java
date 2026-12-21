@@ -136,6 +136,8 @@ public final class PhotosFreeMove {
         /** -1 if a capture-time write may have started but its queue ID was not recorded. */
         long dateAction;
         long dateVersion = -1;
+        /** Written before issuing an edit, so resuming waits for the server instead of sending it again. */
+        long locationEditStarted;
         transient volatile boolean preparing;
         /** This pass: free copy re-checked, old Google copy goes to Trash in the batch call. */
         transient boolean readyToTrash;
@@ -158,6 +160,7 @@ public final class PhotosFreeMove {
                     .put("favoriteAction", favoriteAction).put("favoriteVersion", favoriteVersion)
                     .put("descriptionAction", descriptionAction).put("descriptionVersion", descriptionVersion)
                     .put("dateAction", dateAction).put("dateVersion", dateVersion)
+                    .put("locationEditStarted", locationEditStarted)
                     .put("copyKey", copyKey).put("since", since).put("state", state).put("note", note);
         }
 
@@ -195,6 +198,7 @@ public final class PhotosFreeMove {
             j.descriptionVersion = o.optLong("descriptionVersion", -1);
             j.dateAction = o.optLong("dateAction");
             j.dateVersion = o.optLong("dateVersion", -1);
+            j.locationEditStarted = o.optLong("locationEditStarted");
             return j;
         }
     }
@@ -382,6 +386,7 @@ public final class PhotosFreeMove {
                 j.descriptionStarted = 0;
                 j.descriptionSettled = 0;
                 j.dateStarted = 0;
+                j.locationEditStarted = 0;
                 j.dateSettled = 0;
                 n++;
             }
@@ -691,7 +696,7 @@ public final class PhotosFreeMove {
                     }
                     if (!preserveMetadata(context, j, now)) return j.state == FAILED;
                     if (!preserveDescription(context, j, now)) return j.state == FAILED;
-                    if (!checkCloudLocation(context, j, now)) return j.state == FAILED;
+                    if (!preserveLocation(context, j, now)) return j.state == FAILED;
                     j.readyToTrash = true;
                     return false; // trashBatch moves the old Google copies to Trash together
                 }
@@ -755,7 +760,7 @@ public final class PhotosFreeMove {
         return false;
     }
 
-    private static boolean checkCloudLocation(Context context, Job job, long now) {
+    private static boolean preserveLocation(Context context, Job job, long now) throws Exception {
         CloudLocation expected;
         CloudLocation actual;
         try (SQLiteDatabase db = open(context, job.account)) {
@@ -768,13 +773,40 @@ public final class PhotosFreeMove {
             expected = cloudLocation(db, columns, job.dedupKey);
             actual = cloudLocation(db, columns, job.copyKey);
         }
-        if (expected == null ? actual == null : expected.matches(actual)) return true;
-        if (now - job.since >= SETTLE + INDEX_WAIT) {
-            fail(job, "Location differs: original " + (expected == null ? "has no location" : expected)
-                    + "; copy " + (actual == null ? "has no location" : actual) + "; original kept");
-        } else {
+        if (job.locationEditStarted != 0) {
+            // Only a server-backed explicit pin verifies an edit, even if a new estimate happens to match.
+            if (expected != null && actual != null && !actual.estimated && expected.samePin(actual)) return true;
+            if (now - job.locationEditStarted < INDEX_WAIT) {
+                job.note = "Waiting for Google Photos to sync the location";
+                return false;
+            }
+        } else if (expected == null ? actual == null : expected.matches(actual)) {
+            return true;
+        } else if (expected != null && !job.dedupKey.equals(job.copyKey) && PhotosInternals.hasMappedBindings(context)) {
+            try {
+                job.note = "Finding the original location in Google Photos";
+                Object edit = PhotosLocations.prepareEdit(context, job.account, expected.latitude, expected.longitude);
+                checkCopyRunning();
+                synchronized (LOCK) {
+                    job.locationEditStarted = System.currentTimeMillis();
+                    if (!save(context)) {
+                        job.locationEditStarted = 0;
+                        throw new IOException("Could not save location edit progress");
+                    }
+                }
+                PhotosLocations.setCopyLocation(context, job.account, job.copyKey, edit);
+                job.note = "Waiting for Google Photos to sync the location";
+            } catch (Exception error) {
+                if (!stop) fail(job, "Could not set the location on the free copy to " + expected + ": "
+                        + PhotosInternals.root(error) + "; original kept");
+            }
+            return false;
+        } else if (now - job.since < SETTLE + INDEX_WAIT) {
             job.note = "Waiting to verify the location on the free copy";
+            return false;
         }
+        fail(job, "Location differs: original " + (expected == null ? "has no location" : expected)
+                + "; copy " + (actual == null ? "has no location" : actual) + "; original kept");
         return false;
     }
 
@@ -788,9 +820,9 @@ public final class PhotosFreeMove {
             if (!cursor.moveToFirst()) throw new IllegalStateException("Could not read the cloud location; original kept");
             // An album representation can supply the coordinates when the canonical row has none.
             do {
-                CloudLocation coordinates = CloudLocation.read(cursor, 0, 1);
+                CloudLocation coordinates = CloudLocation.read(cursor, 0, 1, false);
                 if (coordinates != null) return coordinates;
-                if (estimate == null) estimate = CloudLocation.read(cursor, 2, 3);
+                if (estimate == null) estimate = CloudLocation.read(cursor, 2, 3, true);
             } while (cursor.moveToNext());
         }
         return estimate;
@@ -1360,7 +1392,7 @@ public final class PhotosFreeMove {
         if (expectedLength >= 0 && copied != expectedLength) throw new IOException("The original photo download was incomplete");
     }
 
-    private static void checkCopyRunning() throws IOException {
+    static void checkCopyRunning() throws IOException {
         if (stop || Thread.currentThread().isInterrupted()) throw new IOException("Stopped");
     }
 
@@ -1550,24 +1582,31 @@ public final class PhotosFreeMove {
     private static final class CloudLocation {
         final double latitude;
         final double longitude;
+        final boolean estimated;
 
-        CloudLocation(double latitude, double longitude) {
+        CloudLocation(double latitude, double longitude, boolean estimated) {
             this.latitude = latitude;
             this.longitude = longitude;
+            this.estimated = estimated;
         }
 
-        static CloudLocation read(Cursor cursor, int latitude, int longitude) {
+        static CloudLocation read(Cursor cursor, int latitude, int longitude, boolean estimated) {
             if (cursor.isNull(latitude) || cursor.isNull(longitude)) return null;
             double lat = cursor.getDouble(latitude);
             double lng = cursor.getDouble(longitude);
             if (!(Math.abs(lat) <= 90 && Math.abs(lng) <= 180) || (lat == 0 && lng == 0)) return null;
-            return new CloudLocation(lat, lng);
+            return new CloudLocation(lat, lng, estimated);
         }
 
         boolean matches(CloudLocation other) {
             // Same tolerance as Photos' coordinate comparison, allowing for rounding in sync.
             return other != null && Math.abs(latitude - other.latitude) <= 0.000001
                     && Math.abs(longitude - other.longitude) <= 0.000001;
+        }
+
+        boolean samePin(CloudLocation other) {
+            return Math.round(latitude * 1e7) == Math.round(other.latitude * 1e7)
+                    && Math.round(longitude * 1e7) == Math.round(other.longitude * 1e7);
         }
 
         @Override public String toString() {
