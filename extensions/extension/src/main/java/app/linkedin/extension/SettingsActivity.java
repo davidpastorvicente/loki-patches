@@ -2255,7 +2255,7 @@ public class SettingsActivity extends Activity {
                     pickShown = 30;
                     refresh();
                 }),
-                photosChip(pickAlbum == null ? "Choose album" : tr("Album") + ": " + albums.get(pickAlbum),
+                photosChip(pickAlbum == null ? "Choose album" : tr("Album") + ": " + albumLabels(albums).get(pickAlbum),
                         pickAlbum != null, () -> choosePickAlbum(albums))));
         content.addView(photosChips(
                 photosChip(pickType == null ? "Choose file type" : tr("File type") + ": " + typeLabel(pickType)
@@ -2352,28 +2352,40 @@ public class SettingsActivity extends Activity {
         }).show());
     }
 
-    private void choosePickAlbum(Map<String, String> albums) {
-        if (albums.isEmpty()) {
-            toast("No albums found in the charged items");
-            return;
-        }
+    /** Album names in display order; albums sharing a name are numbered, the same in the chip and the dialog. */
+    private static Map<String, String> albumLabels(Map<String, String> albums) {
         List<String> keys = new ArrayList<>(albums.keySet());
-        java.util.Collections.sort(keys, (a, b) -> albums.get(a).compareToIgnoreCase(albums.get(b)));
-        String[] names = new String[keys.size() + 1];
-        names[0] = tr("All albums");
+        java.util.Collections.sort(keys, (a, b) -> {
+            int byName = albums.get(a).compareToIgnoreCase(albums.get(b));
+            return byName != 0 ? byName : a.compareTo(b);
+        });
         Map<String, Integer> counts = new HashMap<>();
         for (String title : albums.values()) {
             Integer count = counts.get(title);
             counts.put(title, count == null ? 1 : count + 1);
         }
         Map<String, Integer> numbers = new HashMap<>();
-        for (int i = 0; i < keys.size(); i++) {
-            String title = albums.get(keys.get(i));
+        Map<String, String> labels = new java.util.LinkedHashMap<>();
+        for (String key : keys) {
+            String title = albums.get(key);
             Integer previous = numbers.get(title);
             int number = previous == null ? 1 : previous + 1;
             numbers.put(title, number);
-            names[i + 1] = counts.get(title) == 1 ? title : title + " (" + number + ")";
+            labels.put(key, counts.get(title) == 1 ? title : title + " (" + number + ")");
         }
+        return labels;
+    }
+
+    private void choosePickAlbum(Map<String, String> albums) {
+        if (albums.isEmpty()) {
+            toast("No albums found in the charged items");
+            return;
+        }
+        Map<String, String> labels = albumLabels(albums);
+        List<String> keys = new ArrayList<>(labels.keySet());
+        String[] names = new String[keys.size() + 1];
+        names[0] = tr("All albums");
+        for (int i = 0; i < keys.size(); i++) names[i + 1] = labels.get(keys.get(i));
         tinted(ask("Choose album").setSingleChoiceItems(names, keys.indexOf(pickAlbum) + 1, (dialog, choice) -> {
             pickAlbum = choice == 0 ? null : keys.get(choice - 1);
             pickAlbumMembership = PickerFilter.ALL;
