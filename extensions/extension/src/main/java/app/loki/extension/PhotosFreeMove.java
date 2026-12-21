@@ -383,8 +383,11 @@ public final class PhotosFreeMove {
             for (Job j : jobs) {
                 if (j.state != FAILED) continue;
                 CloudCopy copy;
+                String mediaKey = null;
                 try (SQLiteDatabase db = open(context, j.account)) {
                     copy = uploadedCopy(db, j);
+                    // The download address saved when the item was queued can hold an id Google no longer serves.
+                    if (j.fromCloud && copy == null) mediaKey = PhotosLibrary.mediaKey(db, j.dedupKey);
                     if (copy != null && copy.chargedBytes == 0 && j.dateAction > 0) {
                         CloudCopy original = readCloudCopy(db, j.dedupKey);
                         if (original != null && !sameCaptureTime(original.captureUtc, original.captureWall, copy)
@@ -413,6 +416,8 @@ public final class PhotosFreeMove {
                 } else {
                     // Start over with a new staged file instead of leaving the old one behind.
                     deleteCopy(context, j);
+                    Uri source = PhotosLibrary.cloudUri(context, j.account, mediaKey, j.video, j.mime, "REQUIRE_ORIGINAL_BYTES");
+                    if (source != null) j.sourceUri = source.toString();
                     j.state = QUEUED;
                     j.copyUri = null;
                     j.copyKey = null;

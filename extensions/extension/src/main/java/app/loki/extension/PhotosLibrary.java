@@ -259,16 +259,40 @@ public final class PhotosLibrary {
          * Format (MediaContentIdentifier): account / type / mediakey:/KEY / size / NONE / mime / random.
          */
         public Uri cloudUri(Context context, String size) {
-            if (mediaKey == null) return null;
-            String type = mime == null || mime.isEmpty() ? (video ? "video/mp4" : "image/jpeg") : mime;
-            return new Uri.Builder().scheme("content").authority(context.getPackageName() + ".contentprovider")
-                    .appendPath(Integer.toString(account)).appendPath(video ? "2" : "1")
-                    .appendPath("mediakey:/" + mediaKey).appendPath(size).appendPath("NONE").appendPath(type)
-                    .appendPath(Integer.toString((int) (Math.random() * Integer.MAX_VALUE))).build();
+            return PhotosLibrary.cloudUri(context, account, mediaKey, video, mime, size);
         }
 
         String line() {
             return name + " \u00b7 " + folder + " \u00b7 " + day(time) + (bytes > 0 ? " \u00b7 " + size(bytes) : "");
+        }
+    }
+
+    static Uri cloudUri(Context context, int account, String mediaKey, boolean video, String mime, String size) {
+        if (mediaKey == null) return null;
+        String type = mime == null || mime.isEmpty() ? (video ? "video/mp4" : "image/jpeg") : mime;
+        return new Uri.Builder().scheme("content").authority(context.getPackageName() + ".contentprovider")
+                .appendPath(Integer.toString(account)).appendPath(video ? "2" : "1")
+                .appendPath("mediakey:/" + mediaKey).appendPath(size).appendPath("NONE").appendPath(type)
+                .appendPath(Integer.toString((int) (Math.random() * Integer.MAX_VALUE))).build();
+    }
+
+    /**
+     * Google's id for an item, as SQL over remote_media rows: a row's media_key can be Photos' temporary "local:"
+     * id, which Google cannot serve; its remote_media_key then holds Google's id. Any real id beats a temporary one.
+     */
+    static String mediaKeySql(Set<String> remote) {
+        if (!remote.contains("media_key")) return "NULL";
+        String key = remote.contains("remote_media_key") ? "COALESCE(NULLIF(remote_media_key, ''), media_key)" : "media_key";
+        return "COALESCE(MAX(CASE WHEN " + key + " NOT LIKE 'local:%' THEN " + key + " END), MAX(" + key + "))";
+    }
+
+    /** Google's id for one item, or null. */
+    static String mediaKey(SQLiteDatabase db, String dedupKey) {
+        Set<String> remote = columns(db, "remote_media");
+        String alive = remote.contains("trash_timestamp") ? " AND (trash_timestamp IS NULL OR trash_timestamp = 0)" : "";
+        try (Cursor c = db.rawQuery("SELECT " + mediaKeySql(remote) + " FROM remote_media WHERE dedup_key = ?" + alive,
+                new String[]{dedupKey})) {
+            return c.moveToFirst() && !c.isNull(0) ? c.getString(0) : null;
         }
     }
 
@@ -674,8 +698,7 @@ public final class PhotosLibrary {
                     int start = raws.size();
                     try (Cursor c = sql.rawQuery("SELECT dedup_key, MAX(capture_timestamp), MAX(COALESCE("
                             + (remote.contains("quota_charged_bytes") ? "quota_charged_bytes" : "0") + ", 0)), MAX("
-                            + (remote.contains("mime_type") ? "mime_type" : "''") + "), MAX("
-                            + (remote.contains("media_key") ? "media_key" : "NULL") + "), MAX("
+                            + (remote.contains("mime_type") ? "mime_type" : "''") + "), " + mediaKeySql(remote) + ", MAX("
                             + (remote.contains("type") ? "type" : "NULL") + ") FROM remote_media" + where
                             + " GROUP BY dedup_key", null)) {
                         while (c.moveToNext()) {
