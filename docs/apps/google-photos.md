@@ -46,6 +46,8 @@ Loki uses the filename stored by Google Photos when available. If it has no stor
 
 For cloud-only HEIC and HEIF photos on Photos `8.4.0.1038368332`, **Make free** and **Retry stopped** use the app's original-file download request and prefer an available HEIC or HEIF still. If Google only provides a JPEG, Loki uses the `.jpg` filename and adds a comment to distinguish the copy without re-encoding the image or its HDR gain map. Before moving the original to Trash, Loki also checks that the still's filename and exact resolution match and that any known Ultra HDR gain map is retained. The separate motion video of a Live Photo is not uploaded; it stays with the original in Trash.
 
+For cloud PNGs, Loki requests the original PNG first. If Google only provides a JPEG, Loki keeps the base name and changes the extension to `.jpg`, without re-encoding Google's JPEG. It requires the exact resolution and verifies the filename, metadata and free storage before moving the old copy to Trash. A JPEG supplied by Google may differ from the PNG even at the same resolution.
+
 Loki starts each upload as soon as Photos indexes its local copy. While waiting for the cloud copy, the report shows any queue, retry or failure status available from Google Photos. Once Google has confirmed a free copy, Loki can prepare up to three files at once, independently of uploads and quota checks.
 
 ## Questions
