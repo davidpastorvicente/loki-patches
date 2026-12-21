@@ -2528,7 +2528,8 @@ public class SettingsActivity extends Activity {
             content.addView(row);
         }
         photosFooter("Empty Trash in Photos to get the space back. Retry stopped tries the stopped items again; Clear "
-                + "finished removes done and stopped items from this list (nothing in Photos changes).", FREE,
+                + "finished removes done and stopped items from this list and deletes stopped items' leftover files in "
+                + "Loki free copies (nothing in Google Photos changes).", FREE,
                 app.loki.extension.PhotosFreeMove.report(this));
         content.removeCallbacks(freeTick);
         if (running || open > 0) content.postDelayed(freeTick, 5000);

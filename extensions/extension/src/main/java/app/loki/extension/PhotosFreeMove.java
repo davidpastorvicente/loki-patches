@@ -348,7 +348,11 @@ public final class PhotosFreeMove {
         synchronized (LOCK) {
             load(context);
             List<Job> keep = new ArrayList<>();
-            for (Job j : jobs) if (open(j)) keep.add(j);
+            for (Job j : jobs) {
+                if (open(j)) keep.add(j);
+                // A stopped item's staged file would otherwise stay in the staging folder with nothing tracking it.
+                else if (j.state == FAILED) deleteCopy(context, j);
+            }
             jobs = keep;
             save(context);
         }
@@ -391,7 +395,13 @@ public final class PhotosFreeMove {
                     // before the second quota check.
                     j.state = FREE;
                     j.since = System.currentTimeMillis();
+                } else if (copy != null) {
+                    j.note = "The new copy counts against your storage. Move it to Trash in Photos before retrying; "
+                            + "original kept";
+                    continue;
                 } else {
+                    // Start over with a new staged file instead of leaving the old one behind.
+                    deleteCopy(context, j);
                     j.state = QUEUED;
                     j.copyUri = null;
                     j.copyKey = null;

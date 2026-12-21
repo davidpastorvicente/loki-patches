@@ -38,7 +38,7 @@ Before moving an original to Trash, Loki verifies that the uploaded copy is free
 
 Before uploading, Loki also checks that the download is complete: it compares the byte count with the size reported for the file, and fully decodes each photo. For videos downloaded from Google, it requires the same length as the original and stops if the file is more than 10% smaller than the original, which usually means a converted video. A larger file, such as Google's processed version of a screen recording, is accepted when the length and resolution match.
 
-**Pause** keeps the move paused, also after Photos restarts, until you tap **Continue**, **Retry stopped** or add more items.
+**Pause** keeps the move paused, also after Photos restarts, until you tap **Continue**, **Retry stopped** or add more items. **Retry stopped** starts a stopped item over and removes its old staged file. If its earlier copy was already uploaded and counts against your storage, Loki asks you to move that copy to Trash first. **Clear finished** also deletes stopped items' leftover files in the staging folder.
 
 Loki lists a shared album for an item only when you added it to that album. When another member added the same photo or video and you have a separate copy in your library, Loki does not list that album for your copy or add your free copy to it, and the member's entry stays in place. If you and another member both added the same photo or video to a shared album, Loki keeps the other member's entry and does not add your free copy to that album. It still restores your other album memberships. Shared-album membership does not determine whether your separate library copy counts against storage.
 
