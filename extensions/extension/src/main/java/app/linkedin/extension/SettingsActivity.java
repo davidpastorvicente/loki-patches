@@ -2528,20 +2528,30 @@ public class SettingsActivity extends Activity {
                 refresh();
             }));
         }
+        List<TextView> clear = new ArrayList<>();
+        // With only one kind finished, Clear finished already does what Clear done would.
+        if (done > 0 && failed > 0) {
+            clear.add(photosButton("Clear done", false, () -> {
+                app.loki.extension.PhotosFreeMove.clearDone(this);
+                refresh();
+            }));
+        }
         if (done + failed > 0) {
-            buttons.add(photosButton("Clear finished", false, () -> {
+            clear.add(photosButton("Clear finished", false, () -> {
                 app.loki.extension.PhotosFreeMove.clearFinished(this);
                 refresh();
             }));
         }
-        if (!buttons.isEmpty()) {
-            LinearLayout row = photosButtons(buttons.toArray(new TextView[0]));
+        for (List<TextView> group : java.util.Arrays.asList(buttons, clear)) {
+            if (group.isEmpty()) continue;
+            LinearLayout row = photosButtons(group.toArray(new TextView[0]));
             row.setPadding(dp(16), dp(10), dp(16), 0);
             content.addView(row);
         }
         photosFooter("Empty Trash in Photos to get the space back. Retry stopped tries the stopped items again; Clear "
-                + "finished removes done and stopped items from this list and deletes stopped items' leftover files in "
-                + "Loki free copies (nothing in Google Photos changes).", FREE,
+                + "done removes only the done items from this list and keeps the stopped ones; Clear finished removes "
+                + "done and stopped items and deletes stopped items' leftover files in Loki free copies (nothing in "
+                + "Google Photos changes).", FREE,
                 app.loki.extension.PhotosFreeMove.report(this));
         content.removeCallbacks(freeTick);
         if (running || open > 0) content.postDelayed(freeTick, 5000);

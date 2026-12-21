@@ -343,6 +343,17 @@ public final class PhotosFreeMove {
         return added;
     }
 
+    /** Clears done rows only, keeping stopped ones to retry or check later. */
+    public static void clearDone(Context context) {
+        synchronized (LOCK) {
+            load(context);
+            List<Job> keep = new ArrayList<>();
+            for (Job j : jobs) if (open(j) || j.state == FAILED) keep.add(j);
+            jobs = keep;
+            save(context);
+        }
+    }
+
     /** Clears finished and stopped rows. */
     public static void clearFinished(Context context) {
         synchronized (LOCK) {
