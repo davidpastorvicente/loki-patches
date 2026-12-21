@@ -52,8 +52,20 @@ final class PhotosLocations {
         Future<?> result = (Future<?>) editor.getMethod("a", int.class, List.class, requestFactory, Executor.class)
                 .invoke(edit, account, media, factory, (Executor) Runnable::run);
         // The native editor writes the server's returned location into Photos' database, after the RPC succeeds.
-        if (!Integer.valueOf(1).equals(await(result, "location edit"))) {
-            throw new IOException("Google Photos did not confirm the location edit");
+        Object edited = await(result, "location edit");
+        if (Integer.valueOf(1).equals(edited)) return;
+        // Photos' editor drops Google's reason. Send the same request once more directly to get it; if it goes
+        // through this time, Photos' sync brings the new location in and the caller verifies it as usual.
+        LokiLog.note("photos location edit: Photos returned " + edited + " for " + copyKey + "; sending it directly");
+        Object request = Class.forName("anpg").getConstructor(Object.class, int.class)
+                .newInstance(editRequest(context, copyKey, location), 0);
+        Class<?> rpc = Class.forName("ckrj");
+        Future<?> direct = (Future<?>) rpc.getMethod("a", Integer.class, Class.forName("cksh"), Executor.class)
+                .invoke(service(context, rpc), account, request, (Executor) Runnable::run);
+        try {
+            await(direct, "location edit");
+        } catch (java.util.concurrent.ExecutionException error) {
+            throw new IOException("Google Photos rejected the location edit: " + PhotosInternals.root(error), error);
         }
     }
 
@@ -64,17 +76,102 @@ final class PhotosLocations {
                 .invoke(service(context, rpc), account, lookup, (Executor) Runnable::run);
         Object geocode = get(await(response, "reverse geocoding"), "a");
         Object placeNames = get(geocode, "f");
+        // A pin just outside the area Google gives its own place name (a coast, a town's edge) still belongs to it.
+        Object nearest = null;
+        float nearestDistance = NEAR_PLACE_METRES;
         if (placeNames != null) {
             for (Object name : (List<?>) get(placeNames, "b")) {
                 String label = (String) get(name, "c");
                 if (label.isEmpty()) continue;
                 PhotosFreeMove.checkCopyRunning();
-                for (Object candidate : searchPlaces(context, label, latitude, longitude)) {
-                    if (covers(candidate, latitude, longitude)) return candidate;
+                List<?> candidates = searchPlaces(context, label, latitude, longitude);
+                if (candidates == null) continue;
+                for (Object candidate : candidates) {
+                    if (covers(candidate, latitude, longitude)) return chosen(candidate, latitude, longitude, "covers");
+                }
+                LokiLog.debug("photos place search: \"" + label + "\" gave " + candidates.size()
+                        + " places, none covering " + latitude + ", " + longitude + describe(candidates));
+                for (Object candidate : candidates) {
+                    if (!sameName(name(candidate), label.split(",")[0])) continue;
+                    float distance = distance(candidate, latitude, longitude);
+                    if (distance <= nearestDistance) {
+                        nearest = candidate;
+                        nearestDistance = distance;
+                    }
                 }
             }
         }
+        if (nearest != null) return chosen(nearest, latitude, longitude, Math.round(nearestDistance) + " m away");
+        LokiLog.debug("photos place search: no usable place name for " + latitude + ", " + longitude);
         throw new IOException("Google Photos' place search found no place covering the original coordinates");
+    }
+
+    /** How far outside a place's area a pin can be and still use that place's name. */
+    private static final float NEAR_PLACE_METRES = 5000;
+
+    private static Object chosen(Object place, double latitude, double longitude, String why) throws Exception {
+        LokiLog.debug("photos place search: using " + name(place) + " (" + why + ") for " + latitude + ", " + longitude);
+        return place;
+    }
+
+    private static String name(Object place) throws Exception {
+        return place.getClass().getMethod("b", CharacterStyle.class).invoke(place, (Object) null).toString();
+    }
+
+    /** "Portovenere" and "Porto Venere" are one name. */
+    static boolean sameName(String a, String b) {
+        String x = java.text.Normalizer.normalize(a, java.text.Normalizer.Form.NFD).replaceAll("[^\\p{L}\\p{N}]", "");
+        String y = java.text.Normalizer.normalize(b, java.text.Normalizer.Form.NFD).replaceAll("[^\\p{L}\\p{N}]", "");
+        return !x.isEmpty() && x.equalsIgnoreCase(y);
+    }
+
+    /** Metres from the pin to the place's area, or to its centre when it has no area. */
+    private static float distance(Object place, double latitude, double longitude) throws Exception {
+        Object viewport = get(place, "c");
+        Object southwest = viewport == null ? null : get(viewport, "c");
+        Object northeast = viewport == null ? null : get(viewport, "d");
+        double toLatitude;
+        double toLongitude;
+        if (southwest != null && northeast != null) {
+            double south = (int) get(southwest, "c") / 1e7, west = (int) get(southwest, "d") / 1e7;
+            double north = (int) get(northeast, "c") / 1e7, east = (int) get(northeast, "d") / 1e7;
+            // Not across the antimeridian: no place this check is for spans it.
+            if (west > east) return Float.MAX_VALUE;
+            toLatitude = Math.max(south, Math.min(north, latitude));
+            toLongitude = Math.max(west, Math.min(east, longitude));
+        } else {
+            Object centre = get(place, "a");
+            if (centre == null) return Float.MAX_VALUE;
+            toLatitude = (double) get(centre, "a");
+            toLongitude = (double) get(centre, "b");
+        }
+        float[] metres = new float[1];
+        Location.distanceBetween(latitude, longitude, toLatitude, toLongitude, metres);
+        return metres[0];
+    }
+
+    private static String describe(List<?> candidates) {
+        if (candidates == null) return "";
+        StringBuilder out = new StringBuilder();
+        for (Object candidate : candidates) {
+            try {
+                Object viewport = get(candidate, "c");
+                Object southwest = viewport == null ? null : get(viewport, "c");
+                Object northeast = viewport == null ? null : get(viewport, "d");
+                Object centre = get(candidate, "a");
+                out.append("; ").append(name(candidate));
+                if (southwest != null && northeast != null) {
+                    out.append(" [").append((int) get(southwest, "c") / 1e7).append(',').append((int) get(southwest, "d") / 1e7)
+                            .append(" - ").append((int) get(northeast, "c") / 1e7).append(',')
+                            .append((int) get(northeast, "d") / 1e7).append(']');
+                } else if (centre != null) {
+                    out.append(" @").append(get(centre, "a")).append(',').append(get(centre, "b"));
+                }
+            } catch (Exception error) {
+                out.append("; ?");
+            }
+        }
+        return out.toString();
     }
 
     private static List<?> searchPlaces(Context context, String label, double latitude, double longitude) throws Exception {
@@ -140,7 +237,7 @@ final class PhotosLocations {
         Class<?> placeClass = place.getClass();
         String placeId = (String) placeClass.getMethod("c").invoke(place);
         if (placeId.isEmpty()) throw new IOException("Google Photos did not provide a place ID");
-        String label = placeClass.getMethod("b", CharacterStyle.class).invoke(place, (Object) null).toString();
+        String label = name(place);
         Object type = Class.forName("anpm").getMethod("a", List.class).invoke(null, get(place, "b"));
         Object display = message("cpjp", 5, label, get(type, "j"));
         int latitudeE7 = (int) Math.round(latitude * 1e7);
