@@ -728,9 +728,11 @@ public final class PhotosFreeMove {
                     String checkedKey = j.copyKey;
                     CloudCopy copy;
                     CloudCopy old;
+                    boolean oldTrashed;
                     try (SQLiteDatabase db = open(context, j.account)) {
                         copy = uploadedCopy(db, j);
                         old = readCloudCopy(db, j.dedupKey);
+                        oldTrashed = old == null && trashedOrDeleted(db, j.dedupKey);
                     }
                     // Pending jobs can resume after an update without going through staging again.
                     if (!j.exportedStill && old != null && old.motionPhoto && heifMime(j.name) != null) {
@@ -754,7 +756,13 @@ public final class PhotosFreeMove {
                     if (needsExactStill(j) && !checkCloudStill(j, old, copy, now)) return j.state == FAILED;
                     if (!preserveCaptureTime(context, j, old, copy, now)) return j.state == FAILED;
                     if (old == null) {
-                        finishTransfer(context, j, "The old copy was already gone");
+                        if (oldTrashed) {
+                            finishTransfer(context, j, "The old copy was already gone");
+                        } else {
+                            // Without the original's row, its favourite, albums, description and location cannot be checked.
+                            fail(j, "Could not find the old copy in Photos, so its details could not be checked; "
+                                    + "free copy kept, original not touched. If you deleted it yourself, clear this item");
+                        }
                         return true;
                     }
                     if (!preserveMetadata(context, j, now)) return j.state == FAILED;
@@ -1814,6 +1822,16 @@ public final class PhotosFreeMove {
         CloudCopy copy = readCloudCopy(db, currentKey);
         if (copy != null) job.copyKey = currentKey;
         return copy;
+    }
+
+    /** The original's cloud row is still there, but in Trash or deleted. */
+    private static boolean trashedOrDeleted(SQLiteDatabase db, String dedupKey) {
+        java.util.Set<String> columns = PhotosLibrary.columns(db, "remote_media");
+        String trashed = columns.contains("trash_timestamp") ? " OR COALESCE(trash_timestamp, 0) <> 0" : "";
+        try (Cursor c = db.rawQuery("SELECT 1 FROM remote_media WHERE dedup_key = ? AND (state <> 0" + trashed + ") LIMIT 1",
+                new String[]{dedupKey})) {
+            return c.moveToFirst();
+        }
     }
 
     /** Photos stores a separate UTC instant and wall-clock capture timestamp. Only the former is suitable for MP4. */
