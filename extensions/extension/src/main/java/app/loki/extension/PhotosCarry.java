@@ -10,8 +10,10 @@ import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,7 +23,9 @@ import java.util.Set;
 public final class PhotosCarry {
     // Google Photos uses the same persisted type for private and shared albums.
     private static final int ALBUM_TYPE = 1;
-    private static final String PARTNER_FEED = "photos_from_partner_album_media_key";
+    /** Partner sharing uses these envelopes; Photos itself does not treat them as albums. */
+    private static final Set<String> PARTNER_SHARING = new HashSet<>(Arrays.asList(
+            "photos_from_partner_album_media_key", "shared_with_partner_media_key"));
     private static final int REMOTE = 1, SHARED = 2, MEMBERSHIP = 4;
 
     private PhotosCarry() {
@@ -185,7 +189,7 @@ public final class PhotosCarry {
     }
 
     private static void putAlbum(Metadata item, Map<String, Album> albums, String key, int source) {
-        if (key == null || key.trim().isEmpty() || PARTNER_FEED.equals(key)) return;
+        if (key == null || key.trim().isEmpty() || PARTNER_SHARING.contains(key)) return;
         Album album = albums.get(key);
         if (album == null) {
             if (!albums.containsKey(key)) {
