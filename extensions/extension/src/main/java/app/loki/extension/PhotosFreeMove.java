@@ -89,10 +89,12 @@ public final class PhotosFreeMove {
         return j.state == DONE && j.local == 1 ? "Old phone file next" : step(j.state);
     }
 
-    /** Any item still has work. */
+    /** Work the background service should carry on with; none while the user has paused. */
     public static boolean hasWork(Context context) {
         synchronized (LOCK) {
-            for (Job j : load(context)) if (open(j)) return true;
+            load(context);
+            if (paused) return false;
+            for (Job j : jobs) if (open(j)) return true;
         }
         return false;
     }
@@ -211,6 +213,8 @@ public final class PhotosFreeMove {
     private static volatile String halted = "";
     /** After a halt, one item must be confirmed free again before more are prepared. */
     private static boolean unproven;
+    /** Pause stays in effect until the user continues, retries or adds items, also across restarts. */
+    private static boolean paused;
 
     private static File store(Context context) {
         File dir = new File(context.getFilesDir(), "loki");
@@ -236,6 +240,7 @@ public final class PhotosFreeMove {
                 JSONObject root = new JSONObject(new String(data, "UTF-8"));
                 halted = root.optString("halted");
                 unproven = root.optBoolean("unproven");
+                paused = root.optBoolean("paused");
                 JSONArray list = root.optJSONArray("jobs");
                 for (int i = 0; list != null && i < list.length(); i++) out.add(Job.of(list.getJSONObject(i)));
             }
@@ -260,8 +265,8 @@ public final class PhotosFreeMove {
             for (Job j : jobs) list.put(j.json());
             File f = store(context), tmp = new File(f.getPath() + ".tmp");
             try (FileOutputStream out = new FileOutputStream(tmp)) {
-                out.write(new JSONObject().put("halted", halted).put("unproven", unproven).put("jobs", list)
-                        .toString().getBytes("UTF-8"));
+                out.write(new JSONObject().put("halted", halted).put("unproven", unproven).put("paused", paused)
+                        .put("jobs", list).toString().getBytes("UTF-8"));
                 out.getFD().sync();
             }
             if (!tmp.renameTo(f)) throw new IOException("Could not replace the progress file");
@@ -309,6 +314,7 @@ public final class PhotosFreeMove {
             load(context);
             if (!halted.isEmpty()) unproven = true;
             halted = "";
+            paused = false;
             for (PhotosLibrary.Item item : items) {
                 Uri source = item.uri != null ? item.uri : item.cloudUri(context, "REQUIRE_ORIGINAL_BYTES");
                 if (item.dedupKey == null || source == null) continue;
@@ -358,6 +364,7 @@ public final class PhotosFreeMove {
             load(context);
             if (!halted.isEmpty()) unproven = true;
             halted = "";
+            paused = false;
             for (Job j : jobs) {
                 if (j.state != FAILED) continue;
                 CloudCopy copy;
@@ -421,6 +428,32 @@ public final class PhotosFreeMove {
         }
     }
 
+    /** Stops the worker and keeps it stopped: the background service and restart job no longer start it. */
+    public static void pause(Context context) {
+        synchronized (LOCK) {
+            load(context);
+            paused = true;
+            save(context);
+        }
+        stop();
+    }
+
+    public static void resume(Context context) {
+        synchronized (LOCK) {
+            load(context);
+            paused = false;
+            save(context);
+        }
+        start(context);
+    }
+
+    public static boolean paused(Context context) {
+        synchronized (LOCK) {
+            load(context);
+            return paused;
+        }
+    }
+
     public static void start(Context context) {
         if (!relocated && !running()) {
             relocated = true;
@@ -434,7 +467,7 @@ public final class PhotosFreeMove {
         synchronized (LOCK) {
             if (running()) return;
             load(app);
-            if (!halted.isEmpty()) return;
+            if (!halted.isEmpty() || paused) return;
             boolean work = false;
             for (Job j : jobs) if (open(j)) work = true;
             if (!work) return;

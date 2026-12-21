@@ -2490,7 +2490,7 @@ public class SettingsActivity extends Activity {
         List<TextView> buttons = new ArrayList<>();
         if (running) {
             buttons.add(photosButton("Pause", false, () -> {
-                app.loki.extension.PhotosFreeMove.stop();
+                app.loki.extension.PhotosFreeMove.pause(this);
                 content.postDelayed(this::refresh, 600);
             }));
         } else if (open > 0) {
@@ -2504,7 +2504,7 @@ public class SettingsActivity extends Activity {
                             }).show();
                     return;
                 }
-                app.loki.extension.PhotosFreeMove.start(this);
+                app.loki.extension.PhotosFreeMove.resume(this);
                 app.loki.extension.PhotosFreeMoveService.start(this);
                 refresh();
             }));
