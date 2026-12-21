@@ -668,8 +668,11 @@ public final class PhotosFreeMove {
     }
 
     private static void fail(Job j, String why) {
-        j.state = FAILED;
-        j.note = why;
+        // The page saves the list under LOCK too; it must not save a state without its note.
+        synchronized (LOCK) {
+            j.state = FAILED;
+            j.note = why;
+        }
         LokiLog.note("photos free move: " + j.name + ": " + why);
     }
 
@@ -1117,15 +1120,14 @@ public final class PhotosFreeMove {
     }
 
     private static void finishTransfer(Context context, Job j, String note) {
-        j.state = DONE;
-        j.note = note;
-        if (j.fromCloud) {
-            // Not on the phone before: its free copy is backed up, so the download leaves the phone again.
-            deleteCopy(context, j);
-            j.local = 2;
-        } else {
-            // The old phone file goes to Android's Trash next (a Loki page asks Android once for all).
-            j.local = 1;
+        // Not on the phone before: its free copy is backed up, so the download leaves the phone again.
+        if (j.fromCloud) deleteCopy(context, j);
+        // Set together under LOCK, so a page save never records DONE without the old phone file's next step.
+        synchronized (LOCK) {
+            j.state = DONE;
+            j.note = note;
+            // Otherwise the old phone file goes to Android's Trash next (a Loki page asks Android once for all).
+            j.local = j.fromCloud ? 2 : 1;
         }
     }
 
