@@ -2161,6 +2161,7 @@ public class SettingsActivity extends Activity {
         if (pickType != null && !types.containsKey(pickType)) pickType = null;
         String q = pickQuery.trim().toLowerCase(Locale.ROOT);
         List<app.loki.extension.PhotosLibrary.Item> items = new ArrayList<>();
+        int beforeSearch = 0;
         for (app.loki.extension.PhotosLibrary.Item item : all) {
             if (pickWhere == 1 && item.uri == null) continue;
             if (pickWhere == 2 && item.uri != null) continue;
@@ -2176,6 +2177,7 @@ public class SettingsActivity extends Activity {
                 if (!pickAlbumMembership.matches(inAlbum)) continue;
             }
             if (pickAlbum != null && (metadata == null || !metadata.inAlbum(pickAlbum))) continue;
+            beforeSearch++;
             if (!q.isEmpty() && (item.name == null || !item.name.toLowerCase(Locale.ROOT).contains(q))) continue;
             items.add(item);
         }
@@ -2267,7 +2269,8 @@ public class SettingsActivity extends Activity {
         }
 
         LinearLayout list = photosCard();
-        if (items.isEmpty()) list.addView(photosMuted(q.isEmpty() ? "Nothing here." : "No name contains \"" + pickQuery.trim() + "\"."));
+        if (items.isEmpty()) list.addView(photosMuted(q.isEmpty() || beforeSearch == 0 ? "Nothing here."
+                : "No name contains \"" + pickQuery.trim() + "\"."));
         int show = Math.min(items.size(), pickShown);
         for (int i = 0; i < show; i++) {
             app.loki.extension.PhotosLibrary.Item item = items.get(i);
