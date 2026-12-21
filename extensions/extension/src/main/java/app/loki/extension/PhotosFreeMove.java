@@ -1252,7 +1252,7 @@ public final class PhotosFreeMove {
             }
         }
         if (j.mime == null && !j.fromCloud) j.mime = resolver.getType(source);
-        if (j.mime == null) j.mime = j.video ? "video/mp4" : "image/jpeg";
+        if (j.mime == null) j.mime = j.video ? videoMime(j.name) : "image/jpeg";
         File stage = File.createTempFile("loki-free-", ".tmp", context.getCacheDir());
         File still = stage;
         try {
@@ -1328,6 +1328,14 @@ public final class PhotosFreeMove {
                 job.name = stillBaseName(job.name) + ("image/heic".equals(job.mime) ? ".heic" : ".heif");
             }
         }
+    }
+
+    /** Android renames a file whose extension does not match its MIME type, so keep .mov and others as they are. */
+    private static String videoMime(String name) {
+        int dot = name == null ? -1 : name.lastIndexOf('.');
+        String mime = dot < 0 ? null : android.webkit.MimeTypeMap.getSingleton()
+                .getMimeTypeFromExtension(name.substring(dot + 1).toLowerCase(Locale.ROOT));
+        return mime != null && mime.startsWith("video/") ? mime : "video/mp4";
     }
 
     private static String heifMime(String name) {
