@@ -1305,7 +1305,8 @@ public final class PhotosFreeMove {
                 if (needsExactStill(j) && !atLeastResolution(j.sourceWidth, j.sourceHeight, bounds.outWidth, bounds.outHeight)) {
                     throw new IOException("The downloaded still has different dimensions; original kept");
                 }
-                if (!j.exportedStill && "image/jpeg".equals(bounds.outMimeType)) {
+                if (!j.exportedStill && "image/jpeg".equals(bounds.outMimeType) && !PhotosDedupBreaker.hasMultiPicture(stage)) {
+                    // A gain-map JPEG keeps its EXIF; the capture-time check edits the copy in Photos if needed.
                     PhotosCaptureDates.writeJpegCaptureTime(stage, j.sourceWall, j.sourceUtc);
                 }
                 j.photoResolutionChecked = true;

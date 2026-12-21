@@ -389,6 +389,32 @@ public final class PhotosDedupBreaker {
     }
 
     /**
+     * Whether a JPEG has a CIPA MP Index (an Ultra HDR gain map, for example). Rewriting its EXIF would move the
+     * primary image without updating the index's primary size.
+     */
+    static boolean hasMultiPicture(File file) throws IOException {
+        if (Container.detect(file) != Container.JPEG) return false;
+        try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
+            long position = 2;
+            while (input.length() - position >= 4) {
+                input.seek(position);
+                if (input.read() != 0xFF) return false;
+                int marker;
+                do {
+                    marker = input.read();
+                } while (marker == 0xFF);
+                if (marker < 0xE0 || marker > 0xEF) return false;
+                int length = input.readUnsignedShort();
+                if (length < 2) return false;
+                long next = input.getFilePointer() + length - 2;
+                if (marker == 0xE2 && length >= 6 && input.readInt() == 0x4d504600) return true; // MPF\0
+                position = next;
+            }
+            return false;
+        }
+    }
+
+    /**
      * Zero-copy streaming wrapper for ISO-BMFF media (MP4/MOV/M4V/3GP/HEIC).
      * Validates top-level box framing on the fly as bytes stream directly to MediaStore,
      * then appends a trailing 'free' box on {@link #appendTagIfValid(String)} without
