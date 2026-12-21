@@ -209,6 +209,8 @@ public final class PhotosFreeMove {
     private static volatile boolean stop;
     /** Set when a re-uploaded copy came back charged: nothing more runs until the user starts again. */
     private static volatile String halted = "";
+    /** After a halt, one item must be confirmed free again before more are prepared. */
+    private static boolean unproven;
 
     private static File store(Context context) {
         File dir = new File(context.getFilesDir(), "loki");
@@ -233,11 +235,20 @@ public final class PhotosFreeMove {
                 }
                 JSONObject root = new JSONObject(new String(data, "UTF-8"));
                 halted = root.optString("halted");
+                unproven = root.optBoolean("unproven");
                 JSONArray list = root.optJSONArray("jobs");
                 for (int i = 0; list != null && i < list.length(); i++) out.add(Job.of(list.getJSONObject(i)));
             }
         } catch (Throwable error) {
             LokiLog.note("photos free move: could not read progress: " + error);
+            // Keep the unreadable file for diagnosis instead of overwriting it with an empty list, and stop until the
+            // user starts again: unfinished items may still need their old copy handled.
+            File f = store(context);
+            f.renameTo(new File(f.getPath() + ".unreadable-" + System.currentTimeMillis()));
+            out.clear();
+            halted = "Stopped: Loki could not read its saved progress, so nothing more was moved. Check Photos "
+                    + "for copies in " + FOLDER + " before starting again.";
+            unproven = true;
         }
         jobs = out;
         return jobs;
@@ -248,8 +259,10 @@ public final class PhotosFreeMove {
             JSONArray list = new JSONArray();
             for (Job j : jobs) list.put(j.json());
             File f = store(context), tmp = new File(f.getPath() + ".tmp");
-            try (OutputStream out = new FileOutputStream(tmp)) {
-                out.write(new JSONObject().put("halted", halted).put("jobs", list).toString().getBytes("UTF-8"));
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                out.write(new JSONObject().put("halted", halted).put("unproven", unproven).put("jobs", list)
+                        .toString().getBytes("UTF-8"));
+                out.getFD().sync();
             }
             if (!tmp.renameTo(f)) throw new IOException("Could not replace the progress file");
             return true;
@@ -294,6 +307,7 @@ public final class PhotosFreeMove {
         int added = 0;
         synchronized (LOCK) {
             load(context);
+            if (!halted.isEmpty()) unproven = true;
             halted = "";
             for (PhotosLibrary.Item item : items) {
                 Uri source = item.uri != null ? item.uri : item.cloudUri(context, "REQUIRE_ORIGINAL_BYTES");
@@ -328,7 +342,7 @@ public final class PhotosFreeMove {
         synchronized (LOCK) {
             load(context);
             List<Job> keep = new ArrayList<>();
-            for (Job j : jobs) if (j.state != DONE && j.state != FAILED) keep.add(j);
+            for (Job j : jobs) if (open(j)) keep.add(j);
             jobs = keep;
             save(context);
         }
@@ -342,10 +356,10 @@ public final class PhotosFreeMove {
         int n = 0;
         synchronized (LOCK) {
             load(context);
+            if (!halted.isEmpty()) unproven = true;
             halted = "";
             for (Job j : jobs) {
                 if (j.state != FAILED) continue;
-                String previousKey = j.copyKey;
                 CloudCopy copy;
                 try (SQLiteDatabase db = open(context, j.account)) {
                     copy = uploadedCopy(db, j);
@@ -366,12 +380,15 @@ public final class PhotosFreeMove {
                         j.note = "The existing free copy cannot be verified. Move that copy to Trash before retrying; original kept";
                         continue;
                     }
+                    // The copy may have finished uploading after this item stopped, so wait the full settle time
+                    // before the second quota check.
                     j.state = FREE;
-                    j.since = System.currentTimeMillis() - (j.copyKey.equals(previousKey) ? SETTLE : 0);
+                    j.since = System.currentTimeMillis();
                 } else {
                     j.state = QUEUED;
                     j.copyUri = null;
                     j.copyKey = null;
+                    j.exportedStill = false;
                     j.favoriteAction = 0;
                     j.favoriteVersion = -1;
                     j.descriptionAction = 0;
@@ -446,7 +463,7 @@ public final class PhotosFreeMove {
                 synchronized (LOCK) {
                     recordCopies(context, completed);
                     for (Job j : jobs) {
-                        if (j.state >= FREE && j.state != FAILED) provenFree = true;
+                        if (j.state >= FREE && j.state != FAILED && !unproven) provenFree = true;
                         if (j.state == QUEUED) pending = true;
                         if (j.state > QUEUED && j.state < DONE) active.add(j);
                     }
@@ -514,7 +531,7 @@ public final class PhotosFreeMove {
         for (Job j : jobs) {
             if (j.preparing) preparing++;
             if (j.preparing || (j.state > QUEUED && j.state < DONE)) inFlight++;
-            if (j.state == FREE || j.state == DONE) provenFree = true;
+            if ((j.state == FREE || j.state == DONE) && !unproven) provenFree = true;
         }
         int slots = Math.min(COPY_WORKERS - preparing, (provenFree ? BATCH : 1) - inFlight);
         for (Job j : jobs) {
@@ -657,6 +674,9 @@ public final class PhotosFreeMove {
                     j.state = FREE;
                     j.since = now;
                     j.note = "";
+                    synchronized (LOCK) {
+                        unproven = false;
+                    }
                     return true;
                 }
                 case FREE: {
