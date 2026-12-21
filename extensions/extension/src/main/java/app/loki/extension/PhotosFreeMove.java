@@ -140,6 +140,8 @@ public final class PhotosFreeMove {
         long dateVersion = -1;
         /** Written before issuing an edit, so resuming waits for the server instead of sending it again. */
         long locationEditStarted;
+        /** When Photos found no place name for the original's pin; not saved, so a restart searches again. */
+        long noPlaceFound;
         transient volatile boolean preparing;
         /** This pass: free copy re-checked, old Google copy goes to Trash in the batch call. */
         transient boolean readyToTrash;
@@ -437,6 +439,7 @@ public final class PhotosFreeMove {
                 j.descriptionSettled = 0;
                 j.dateStarted = 0;
                 j.locationEditStarted = 0;
+                j.noPlaceFound = 0;
                 j.dateSettled = 0;
                 n++;
             }
@@ -877,6 +880,14 @@ public final class PhotosFreeMove {
         } else if (expected == null ? actual == null : expected.matches(actual)) {
             return true;
         } else if (expected != null && !job.dedupKey.equals(job.copyKey) && PhotosInternals.hasMappedBindings(context)) {
+            if (job.noPlaceFound != 0) {
+                // The original's pin set on the free copy elsewhere (on the web, say) reaches this phone only with
+                // Photos' next sync.
+                if (now - job.noPlaceFound < INDEX_WAIT) return false;
+                fail(job, "Could not set the location on the free copy to " + expected + ": Google Photos has no place "
+                        + "name for it; original kept");
+                return false;
+            }
             try {
                 job.note = "Finding the original location in Google Photos";
                 Object edit = PhotosLocations.prepareEdit(context, job.account, expected.latitude, expected.longitude);
@@ -890,6 +901,10 @@ public final class PhotosFreeMove {
                 }
                 PhotosLocations.setCopyLocation(context, job.account, job.copyKey, edit);
                 job.note = "Waiting for Google Photos to sync the location";
+            } catch (PhotosLocations.NoPlaceException error) {
+                job.noPlaceFound = now;
+                job.note = "Google Photos has no place name for the original location; waiting in case the free "
+                        + "copy gets it from a sync";
             } catch (Exception error) {
                 if (!stop) fail(job, "Could not set the location on the free copy to " + expected + ": "
                         + PhotosInternals.root(error) + "; original kept");

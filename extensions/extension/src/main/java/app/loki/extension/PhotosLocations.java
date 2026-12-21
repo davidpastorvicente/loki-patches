@@ -103,7 +103,14 @@ final class PhotosLocations {
         }
         if (nearest != null) return chosen(nearest, latitude, longitude, Math.round(nearestDistance) + " m away");
         LokiLog.debug("photos place search: no usable place name for " + latitude + ", " + longitude);
-        throw new IOException("Google Photos' place search found no place covering the original coordinates");
+        throw new NoPlaceException();
+    }
+
+    /** Photos' place search has no place for the pin, so Photos' editor cannot set it. */
+    static final class NoPlaceException extends IOException {
+        NoPlaceException() {
+            super("Google Photos' place search found no place covering the original coordinates");
+        }
     }
 
     /** How far outside a place's area a pin can be and still use that place's name. */
