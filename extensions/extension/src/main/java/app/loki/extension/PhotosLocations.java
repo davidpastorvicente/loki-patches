@@ -73,7 +73,7 @@ final class PhotosLocations {
                 }
             }
         }
-        throw new IOException("Google Photos could not find a place for the original coordinates");
+        throw new IOException("Google Photos' place search found no place covering the original coordinates");
     }
 
     private static List<?> searchPlaces(Context context, String label, double latitude, double longitude) throws Exception {

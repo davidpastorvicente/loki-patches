@@ -629,6 +629,12 @@ internal fun appGmsCoreSupportPatch(
         // gets notifications. The header gets the original certificate, the same one GmsCore already presents.
         if (originalSignatureSha1.isNotEmpty()) spoofFirebaseCertificate(originalSignatureSha1.uppercase())
 
+        // The Places API key is bound to the original package and certificate in the same way. Without them every
+        // place search is refused (REQUEST_DENIED), so the app's own Edit location screen finds no places.
+        if (originalSignatureSha1.isNotEmpty() && OriginalApp.packageName.isNotEmpty()) {
+            spoofPlacesIdentity(OriginalApp.packageName, originalSignatureSha1.uppercase())
+        }
+
         extra?.invoke(this)
     }
 }
@@ -760,6 +766,37 @@ private fun BytecodePatchContext.spoofFirebaseCertificate(sha1: String) {
                 } ?: return@forEach
                 val value = (code[call] as FiveRegisterInstruction).registerE
                 method.addInstructions(call, "const-string ${method.registerName(value)}, \"$sha1\"")
+            }
+        }
+    }
+}
+
+/**
+ * Sets the "X-Android-Package" and "X-Android-Cert" request headers of the Places SDK to the original app's. The SDK
+ * adds them in the method that also names "X-Places-Android-Sdk": each header key is built from its string constant
+ * and the value is passed to the next `put(key, Object)` call, whatever the obfuscated metadata class is called.
+ */
+private fun BytecodePatchContext.spoofPlacesIdentity(packageName: String, sha1: String) {
+    val values = mapOf("X-Android-Package" to packageName, "X-Android-Cert" to sha1)
+    fun Method.isPlacesHeaders() =
+        implementation?.instructions?.any { it.stringConstant() == "X-Places-Android-Sdk" } == true
+    val holders = mutableListOf<ClassDef>()
+    classDefForEach { classDef -> if (classDef.methods.any { it.isPlacesHeaders() }) holders += classDef }
+    holders.forEach { classDef ->
+        mutableClassDefBy(classDef).methods.filter { it.isPlacesHeaders() }.forEach { method ->
+            val code = method.implementation?.instructions?.toList() ?: return@forEach
+            code.indices.reversed().forEach { index ->
+                val value = values[code[index].stringConstant()] ?: return@forEach
+                val put = (index + 1 until minOf(index + 12, code.size)).firstOrNull { at ->
+                    val instruction = code[at]
+                    val target = (instruction as? ReferenceInstruction)?.reference as? MethodReference
+                    instruction.opcode == Opcode.INVOKE_VIRTUAL && instruction is FiveRegisterInstruction &&
+                        instruction.registerCount == 3 && target?.returnType == "V" &&
+                        target.parameterTypes.map { it.toString() }.getOrNull(1) == "Ljava/lang/Object;" &&
+                        target.parameterTypes.size == 2
+                } ?: return@forEach
+                val register = (code[put] as FiveRegisterInstruction).registerE
+                method.addInstructions(put, "const-string ${method.registerName(register)}, \"$value\"")
             }
         }
     }
