@@ -2090,7 +2090,7 @@ public class SettingsActivity extends Activity {
 
     /** Make photos free: filter, sort, search by name, then tick. */
     private int pickWhere;   // 0 all, 1 on this phone, 2 only in Google Photos
-    private int pickSort;    // 0 largest, 1 newest, 2 oldest
+    private int pickSort;    // an index in PICK_SORTS
     private String pickQuery = "";
     private PickerFilter pickFavorites = PickerFilter.ALL;
     private PickerFilter pickAlbumMembership = PickerFilter.ALL;
@@ -2098,16 +2098,14 @@ public class SettingsActivity extends Activity {
     private String pickType;
     private boolean exportingPhotosCsv;
 
+    private static final String[] PICK_SORTS = {"Largest", "Smallest", "Newest", "Oldest"};
+    private static final int[] PICK_FIRST = {20, 50, 100, 200, 500, 1000, 2000, 5000, 10000};
+    /** The filter left out when counting the items each of its choices would show. */
+    private static final int FACET_NONE = 0, FACET_WHERE = 1, FACET_FAVORITE = 2, FACET_ALBUM = 3, FACET_TYPE = 4;
+
+    /** In the order the Favourites and Albums choice lists show them. */
     private enum PickerFilter {
         ALL, INCLUDE, EXCLUDE;
-
-        PickerFilter next() {
-            switch (this) {
-                case ALL: return INCLUDE;
-                case INCLUDE: return EXCLUDE;
-                default: return ALL;
-            }
-        }
 
         boolean matches(Boolean present) {
             return this == ALL || (present != null && present == (this == INCLUDE));
@@ -2127,30 +2125,48 @@ public class SettingsActivity extends Activity {
         }, "loki-photos-csv").start();
     }
 
+    /** True in an album, false in none, null when Photos' album data is incomplete. */
+    private static Boolean inAnyAlbum(app.loki.extension.PhotosCarry.Metadata metadata) {
+        if (metadata == null) return null;
+        if (metadata.hasAlbums()) return true;
+        return metadata.albumsIncomplete() ? null : false;
+    }
+
+    /** Whether an item passes the search and every filter except {@code skip}. */
+    private boolean pickMatches(app.loki.extension.PhotosLibrary.Item item, String query, int skip) {
+        if (skip != FACET_WHERE && ((pickWhere == 1 && item.uri == null) || (pickWhere == 2 && item.uri != null))) return false;
+        if (skip != FACET_TYPE && pickType != null && !pickType.equals(fileType(item.name))) return false;
+        app.loki.extension.PhotosCarry.Metadata metadata = item.metadata;
+        if (skip != FACET_FAVORITE && !pickFavorites.matches(metadata == null ? null : metadata.favorite)) return false;
+        if (skip != FACET_ALBUM) {
+            if (!pickAlbumMembership.matches(inAnyAlbum(metadata))) return false;
+            if (pickAlbum != null && (metadata == null || !metadata.inAlbum(pickAlbum))) return false;
+        }
+        return query.isEmpty() || (item.name != null && item.name.toLowerCase(Locale.ROOT).contains(query));
+    }
+
+    private static void increment(Map<String, Integer> counts, String key) {
+        Integer count = counts.get(key);
+        counts.put(key, count == null ? 1 : count + 1);
+    }
+
+    private static int count(Map<String, Integer> counts, String key) {
+        Integer count = counts.get(key);
+        return count == null ? 0 : count;
+    }
+
     private void drawPick() {
         app.loki.extension.PhotosLibrary.Audit a = auditData;
         if (photosWaiting(a)) return;
         List<app.loki.extension.PhotosLibrary.Item> all = new ArrayList<>();
         Map<String, String> albums = new java.util.TreeMap<>();
-        int here = 0;
-        int favorites = 0;
-        int nonFavorites = 0;
-        int inAlbums = 0;
-        int noAlbums = 0;
-        int unresolvedAlbums = 0;
         Map<String, Integer> types = new java.util.TreeMap<>();
+        int unresolvedAlbums = 0;
         for (app.loki.extension.PhotosLibrary.Item item : a.largest) {
             if (item.dedupKey == null || (item.uri == null && item.mediaKey == null)) continue;
             all.add(item);
-            String type = fileType(item.name);
-            Integer typeCount = types.get(type);
-            types.put(type, typeCount == null ? 1 : typeCount + 1);
-            if (item.uri != null) here++;
+            types.put(fileType(item.name), 0);
             if (item.metadata != null) {
-                if (item.metadata.favorite) favorites++;
-                else nonFavorites++;
-                if (item.metadata.hasAlbums()) inAlbums++;
-                else if (!item.metadata.albumsIncomplete()) noAlbums++;
                 if (item.metadata.albumsIncomplete()) unresolvedAlbums++;
                 for (app.loki.extension.PhotosCarry.Album album : item.metadata.albums()) {
                     albums.put(album.key, album.name);
@@ -2160,33 +2176,48 @@ public class SettingsActivity extends Activity {
         if (pickAlbum != null && !albums.containsKey(pickAlbum)) pickAlbum = null;
         if (pickType != null && !types.containsKey(pickType)) pickType = null;
         String q = pickQuery.trim().toLowerCase(Locale.ROOT);
+        // Each filter's counts follow the search and the other filters, so they show what choosing it would list.
         List<app.loki.extension.PhotosLibrary.Item> items = new ArrayList<>();
         int beforeSearch = 0;
+        int whereAll = 0, here = 0;
+        int favoriteAny = 0, favorites = 0, nonFavorites = 0;
+        int albumAny = 0, inAlbums = 0, noAlbums = 0;
+        int typeAny = 0;
+        Map<String, Integer> albumCounts = new HashMap<>();
         for (app.loki.extension.PhotosLibrary.Item item : all) {
-            if (pickWhere == 1 && item.uri == null) continue;
-            if (pickWhere == 2 && item.uri != null) continue;
-            if (pickType != null && !pickType.equals(fileType(item.name))) continue;
+            if (pickMatches(item, "", FACET_NONE)) beforeSearch++;
+            if (pickMatches(item, q, FACET_NONE)) items.add(item);
             app.loki.extension.PhotosCarry.Metadata metadata = item.metadata;
-            if (!pickFavorites.matches(metadata == null ? null : metadata.favorite)) continue;
-            if (pickAlbumMembership != PickerFilter.ALL) {
-                Boolean inAlbum = null;
-                if (metadata != null) {
-                    if (metadata.hasAlbums()) inAlbum = true;
-                    else if (!metadata.albumsIncomplete()) inAlbum = false;
-                }
-                if (!pickAlbumMembership.matches(inAlbum)) continue;
+            if (pickMatches(item, q, FACET_WHERE)) {
+                whereAll++;
+                if (item.uri != null) here++;
             }
-            if (pickAlbum != null && (metadata == null || !metadata.inAlbum(pickAlbum))) continue;
-            beforeSearch++;
-            if (!q.isEmpty() && (item.name == null || !item.name.toLowerCase(Locale.ROOT).contains(q))) continue;
-            items.add(item);
+            if (pickMatches(item, q, FACET_FAVORITE)) {
+                favoriteAny++;
+                if (metadata != null) {
+                    if (metadata.favorite) favorites++;
+                    else nonFavorites++;
+                }
+            }
+            if (pickMatches(item, q, FACET_ALBUM)) {
+                albumAny++;
+                Boolean inAlbum = inAnyAlbum(metadata);
+                if (Boolean.TRUE.equals(inAlbum)) inAlbums++;
+                else if (Boolean.FALSE.equals(inAlbum)) noAlbums++;
+                if (metadata != null) {
+                    for (app.loki.extension.PhotosCarry.Album album : metadata.albums()) increment(albumCounts, album.key);
+                }
+            }
+            if (pickMatches(item, q, FACET_TYPE)) {
+                typeAny++;
+                increment(types, fileType(item.name));
+            }
         }
-        if (pickSort == 1) java.util.Collections.sort(items, (x, y) -> Long.compare(y.time, x.time));
-        else if (pickSort == 2) java.util.Collections.sort(items, (x, y) -> Long.compare(x.time, y.time));
+        if (pickSort == 1) java.util.Collections.sort(items, (x, y) -> Long.compare(x.bytes, y.bytes));
+        else if (pickSort == 2) java.util.Collections.sort(items, (x, y) -> Long.compare(y.time, x.time));
+        else if (pickSort == 3) java.util.Collections.sort(items, (x, y) -> Long.compare(x.time, y.time));
         long bytes = 0;
         for (app.loki.extension.PhotosLibrary.Item item : all) if (freePicked.contains(item.dedupKey)) bytes += item.bytes;
-        boolean allShownPicked = !items.isEmpty();
-        for (app.loki.extension.PhotosLibrary.Item item : items) if (!freePicked.contains(item.dedupKey)) allShownPicked = false;
 
         LinearLayout top = photosCard();
         top.addView(photosTitle(freePicked.size() + " picked", app.loki.extension.PhotosLibrary.size(bytes), chargedColor(), false));
@@ -2207,17 +2238,9 @@ public class SettingsActivity extends Activity {
             return true;
         });
         top.addView(search, wide());
-        List<app.loki.extension.PhotosLibrary.Item> shown = items;
         long total = bytes;
-        boolean untick = allShownPicked;
         top.addView(photosPickerButtons(
-                photosButton(untick ? "Untick shown" : "Tick " + items.size() + " shown", false, () -> {
-                    for (app.loki.extension.PhotosLibrary.Item item : shown) {
-                        if (untick) freePicked.remove(item.dedupKey);
-                        else freePicked.add(item.dedupKey);
-                    }
-                    refresh();
-                }),
+                photosButton(tr("Tick") + " \u25be", false, () -> choosePickTicks(items)),
                 photosButton("Make " + freePicked.size() + " free", true, () -> {
                     if (freePicked.isEmpty()) {
                         toast("Tick at least one item");
@@ -2235,32 +2258,42 @@ public class SettingsActivity extends Activity {
         content.addView(top);
 
         content.addView(photosChips(
-                photosChip("All " + all.size(), pickWhere == 0, () -> { pickWhere = 0; pickShown = 30; refresh(); }),
-                photosChip("On this phone " + here, pickWhere == 1, () -> { pickWhere = 1; pickShown = 30; refresh(); }),
-                photosChip("Not on this phone " + (all.size() - here), pickWhere == 2, () -> { pickWhere = 2; pickShown = 30; refresh(); })));
-        content.addView(photosChips(
-                photosChip("Largest", pickSort == 0, () -> { pickSort = 0; pickShown = 30; refresh(); }),
-                photosChip("Newest", pickSort == 1, () -> { pickSort = 1; pickShown = 30; refresh(); }),
-                photosChip("Oldest", pickSort == 2, () -> { pickSort = 2; pickShown = 30; refresh(); })));
-        String favoriteFilter = pickFavorites == PickerFilter.EXCLUDE
-                ? tr("Non-favourites") + " " + nonFavorites : tr("Favourites") + " " + favorites;
-        String albumFilter = pickAlbumMembership == PickerFilter.EXCLUDE
-                ? tr("In no album") + " " + noAlbums : tr("In any album") + " " + inAlbums;
-        content.addView(photosChips(
-                photosChip(favoriteFilter, pickFavorites != PickerFilter.ALL,
-                        () -> { pickFavorites = pickFavorites.next(); pickShown = 30; refresh(); }),
-                photosChip(albumFilter, pickAlbumMembership != PickerFilter.ALL, () -> {
-                    pickAlbumMembership = pickAlbumMembership.next();
-                    pickAlbum = null;
-                    pickShown = 30;
-                    refresh();
-                }),
-                photosChip(pickAlbum == null ? "Choose album" : tr("Album") + ": " + albumLabels(albums).get(pickAlbum),
-                        pickAlbum != null, () -> choosePickAlbum(albums))));
-        content.addView(photosChips(
-                photosChip(pickType == null ? "Choose file type" : tr("File type") + ": " + typeLabel(pickType)
-                                + " " + types.get(pickType),
-                        pickType != null, () -> choosePickType(types))));
+                photosChip(tr("All") + " " + whereAll, pickWhere == 0, () -> { pickWhere = 0; pickShown = 30; refresh(); }),
+                photosChip(tr("On this phone") + " " + here, pickWhere == 1, () -> { pickWhere = 1; pickShown = 30; refresh(); }),
+                photosChip(tr("Not on this phone") + " " + (whereAll - here), pickWhere == 2,
+                        () -> { pickWhere = 2; pickShown = 30; refresh(); })));
+        String favoriteLabel = pickFavorites == PickerFilter.INCLUDE ? tr("Favourites") + " " + favorites
+                : pickFavorites == PickerFilter.EXCLUDE ? tr("Non-favourites") + " " + nonFavorites : tr("Favourites");
+        String albumLabel = pickAlbum != null ? tr("Album") + ": " + albumLabels(albums).get(pickAlbum) + " "
+                + count(albumCounts, pickAlbum)
+                : pickAlbumMembership == PickerFilter.INCLUDE ? tr("In any album") + " " + inAlbums
+                : pickAlbumMembership == PickerFilter.EXCLUDE ? tr("In no album") + " " + noAlbums : tr("Albums");
+        String typeLabel = pickType == null ? tr("File type") : tr("File type") + ": " + typeLabel(pickType) + " "
+                + count(types, pickType);
+        boolean filtered = pickWhere != 0 || pickFavorites != PickerFilter.ALL || pickAlbumMembership != PickerFilter.ALL
+                || pickAlbum != null || pickType != null;
+        int favoriteAll = favoriteAny, favoriteYes = favorites, favoriteNo = nonFavorites;
+        int albumAll = albumAny, albumYes = inAlbums, albumNo = noAlbums;
+        int typeAll = typeAny;
+        List<View> filters = new ArrayList<>();
+        filters.add(photosChip(tr("Sort") + ": " + tr(PICK_SORTS[pickSort]) + " \u25be", false, this::choosePickSort));
+        filters.add(photosChip(favoriteLabel + " \u25be", pickFavorites != PickerFilter.ALL,
+                () -> choosePickFavorites(favoriteAll, favoriteYes, favoriteNo)));
+        filters.add(photosChip(albumLabel + " \u25be", pickAlbum != null || pickAlbumMembership != PickerFilter.ALL,
+                () -> choosePickAlbum(albums, albumCounts, albumAll, albumYes, albumNo)));
+        filters.add(photosChip(typeLabel + " \u25be", pickType != null, () -> choosePickType(types, typeAll)));
+        if (filtered) {
+            filters.add(photosChip(tr("Clear filters"), false, () -> {
+                pickWhere = 0;
+                pickFavorites = PickerFilter.ALL;
+                pickAlbumMembership = PickerFilter.ALL;
+                pickAlbum = null;
+                pickType = null;
+                pickShown = 30;
+                refresh();
+            }));
+        }
+        content.addView(photosChips(filters.toArray(new View[0])));
         if (unresolvedAlbums > 0) {
             TextView note = photosMuted(f("Album membership could not be verified for %1$s charged items.",
                     String.valueOf(unresolvedAlbums)));
@@ -2335,14 +2368,88 @@ public class SettingsActivity extends Activity {
         return type.isEmpty() ? tr("No extension") : type;
     }
 
-    private void choosePickType(Map<String, Integer> types) {
+    private void choosePickSort() {
+        String[] names = new String[PICK_SORTS.length];
+        for (int i = 0; i < names.length; i++) names[i] = tr(PICK_SORTS[i]);
+        tinted(ask("Sort").setSingleChoiceItems(names, pickSort, (dialog, choice) -> {
+            pickSort = choice;
+            pickShown = 30;
+            dialog.dismiss();
+            refresh();
+        }).show());
+    }
+
+    /** First N, in the shown order, become the whole selection; the other choices add to or clear it. */
+    private void choosePickTicks(List<app.loki.extension.PhotosLibrary.Item> shown) {
+        if (shown.isEmpty() && freePicked.isEmpty()) {
+            toast("Nothing here.");
+            return;
+        }
+        List<String> names = new ArrayList<>();
+        List<Runnable> actions = new ArrayList<>();
+        long running = 0;
+        int counted = 0;
+        for (int first : PICK_FIRST) {
+            if (first >= shown.size()) break;
+            for (; counted < first; counted++) running += shown.get(counted).bytes;
+            names.add(f("First %1$s", String.valueOf(first)) + " \u00b7 " + app.loki.extension.PhotosLibrary.size(running));
+            actions.add(() -> {
+                freePicked.clear();
+                for (int i = 0; i < first; i++) freePicked.add(shown.get(i).dedupKey);
+            });
+        }
+        boolean anyShownPicked = false;
+        boolean allShownPicked = !shown.isEmpty();
+        long shownBytes = 0;
+        for (app.loki.extension.PhotosLibrary.Item item : shown) {
+            shownBytes += item.bytes;
+            if (freePicked.contains(item.dedupKey)) anyShownPicked = true;
+            else allShownPicked = false;
+        }
+        if (!allShownPicked && !shown.isEmpty()) {
+            names.add(f("All %1$s shown", String.valueOf(shown.size())) + " \u00b7 " + app.loki.extension.PhotosLibrary.size(shownBytes));
+            actions.add(() -> {
+                for (app.loki.extension.PhotosLibrary.Item item : shown) freePicked.add(item.dedupKey);
+            });
+        }
+        if (anyShownPicked) {
+            names.add(tr("Untick shown"));
+            actions.add(() -> {
+                for (app.loki.extension.PhotosLibrary.Item item : shown) freePicked.remove(item.dedupKey);
+            });
+        }
+        if (!freePicked.isEmpty()) {
+            names.add(f("Untick all %1$s", String.valueOf(freePicked.size())));
+            actions.add(freePicked::clear);
+        }
+        tinted(ask("Tick").setItems(names.toArray(new String[0]), (dialog, choice) -> {
+            actions.get(choice).run();
+            refresh();
+        }).show());
+    }
+
+    private void choosePickFavorites(int any, int favorites, int nonFavorites) {
+        String[] names = {tr("Any") + " " + any, tr("Favourites") + " " + favorites, tr("Non-favourites") + " " + nonFavorites};
+        tinted(ask("Favourites").setSingleChoiceItems(names, pickFavorites.ordinal(), (dialog, choice) -> {
+            pickFavorites = PickerFilter.values()[choice];
+            pickShown = 30;
+            dialog.dismiss();
+            refresh();
+        }).show());
+    }
+
+    private void choosePickType(Map<String, Integer> types, int any) {
         if (types.isEmpty()) {
             toast("No file types found in the charged items");
             return;
         }
-        List<String> keys = new ArrayList<>(types.keySet());
+        // Types with nothing to show under the other filters are left out, except the current choice.
+        List<String> keys = new ArrayList<>();
+        for (Map.Entry<String, Integer> type : types.entrySet()) {
+            if (type.getValue() > 0 || type.getKey().equals(pickType)) keys.add(type.getKey());
+        }
         String[] names = new String[keys.size() + 1];
-        names[0] = tr("All file types");
+        names[0] = tr("All file types") + " " + any;
         for (int i = 0; i < keys.size(); i++) names[i + 1] = typeLabel(keys.get(i)) + " " + types.get(keys.get(i));
         tinted(ask("Choose file type").setSingleChoiceItems(names, keys.indexOf(pickType) + 1, (dialog, choice) -> {
             pickType = choice == 0 ? null : keys.get(choice - 1);
@@ -2376,19 +2483,20 @@ public class SettingsActivity extends Activity {
         return labels;
     }
 
-    private void choosePickAlbum(Map<String, String> albums) {
-        if (albums.isEmpty()) {
-            toast("No albums found in the charged items");
-            return;
-        }
+    /** Album status and single albums in one list; albums with nothing to show are left out, except the current one. */
+    private void choosePickAlbum(Map<String, String> albums, Map<String, Integer> counts, int any, int inAlbums, int noAlbums) {
         Map<String, String> labels = albumLabels(albums);
-        List<String> keys = new ArrayList<>(labels.keySet());
-        String[] names = new String[keys.size() + 1];
-        names[0] = tr("All albums");
-        for (int i = 0; i < keys.size(); i++) names[i + 1] = labels.get(keys.get(i));
-        tinted(ask("Choose album").setSingleChoiceItems(names, keys.indexOf(pickAlbum) + 1, (dialog, choice) -> {
-            pickAlbum = choice == 0 ? null : keys.get(choice - 1);
-            pickAlbumMembership = PickerFilter.ALL;
+        List<String> keys = new ArrayList<>();
+        for (String key : labels.keySet()) if (count(counts, key) > 0 || key.equals(pickAlbum)) keys.add(key);
+        String[] names = new String[keys.size() + 3];
+        names[0] = tr("Any") + " " + any;
+        names[1] = tr("In any album") + " " + inAlbums;
+        names[2] = tr("In no album") + " " + noAlbums;
+        for (int i = 0; i < keys.size(); i++) names[i + 3] = labels.get(keys.get(i)) + " " + count(counts, keys.get(i));
+        int checked = pickAlbum != null ? keys.indexOf(pickAlbum) + 3 : pickAlbumMembership.ordinal();
+        tinted(ask("Albums").setSingleChoiceItems(names, checked, (dialog, choice) -> {
+            pickAlbum = choice < 3 ? null : keys.get(choice - 3);
+            pickAlbumMembership = choice < 3 ? PickerFilter.values()[choice] : PickerFilter.ALL;
             pickShown = 30;
             dialog.dismiss();
             refresh();
