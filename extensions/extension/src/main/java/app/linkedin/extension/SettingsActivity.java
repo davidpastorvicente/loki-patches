@@ -2637,6 +2637,25 @@ public class SettingsActivity extends Activity {
                 toast(n + (n == 1 ? " item" : " items") + " going again");
                 refresh();
             }));
+            int converted = 0;
+            for (app.loki.extension.PhotosFreeMove.Job j : jobs) {
+                if (app.loki.extension.PhotosFreeMove.convertedVideo(j)) converted++;
+            }
+            if (converted > 0) {
+                int count = converted;
+                buttons.add(photosButton("Use Google's video", false, () ->
+                        ask("Use Google's converted video?").setMessage(tr("Google Photos only provides a converted, "
+                                + "smaller version of " + count + (count == 1 ? " stopped video" : " stopped videos")
+                                + ". Its free copy would have lower quality than the original. Loki still checks the "
+                                + "length, resolution, date, location, albums and other details before moving the "
+                                + "original to Trash."))
+                                .setPositiveButton(tr("Use it"), (d, w) -> {
+                                    int n = app.loki.extension.PhotosFreeMove.acceptConvertedVideos(this);
+                                    toast(n + (n == 1 ? " item" : " items") + " going again");
+                                    refresh();
+                                })
+                                .show()));
+            }
         }
         List<TextView> clear = new ArrayList<>();
         // With only one kind finished, Clear finished already does what Clear done would.
@@ -2658,7 +2677,8 @@ public class SettingsActivity extends Activity {
             row.setPadding(dp(16), dp(10), dp(16), 0);
             content.addView(row);
         }
-        photosFooter("Empty Trash in Photos to get the space back. Retry stopped tries the stopped items again; Clear "
+        photosFooter("Empty Trash in Photos to get the space back. Retry stopped tries the stopped items again; Use "
+                + "Google's video retries the videos stopped as converted, accepting Google's smaller file; Clear "
                 + "done removes only the done items from this list and keeps the stopped ones; Clear finished removes "
                 + "done and stopped items and deletes stopped items' leftover files in Loki free copies (nothing in "
                 + "Google Photos changes).", FREE,

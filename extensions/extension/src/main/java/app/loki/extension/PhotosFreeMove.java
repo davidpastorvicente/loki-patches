@@ -123,6 +123,8 @@ public final class PhotosFreeMove {
         public boolean video;
         /** The available still is uploaded as delivered, with no format conversion or capture metadata edits. */
         boolean exportedStill;
+        /** The user accepted Google's converted video, which is smaller than the original. */
+        boolean acceptConverted;
         public String mime;
         public String copyUri;
         public String copyKey;
@@ -160,7 +162,8 @@ public final class PhotosFreeMove {
                     .put("sourceUtc", sourceUtc).put("sourceWall", sourceWall)
                     .put("sourceWidth", sourceWidth).put("sourceHeight", sourceHeight)
                     .put("photoResolutionChecked", photoResolutionChecked)
-                    .put("video", video).put("exportedStill", exportedStill).put("mime", mime).put("copyUri", copyUri)
+                    .put("video", video).put("exportedStill", exportedStill).put("acceptConverted", acceptConverted)
+                    .put("mime", mime).put("copyUri", copyUri)
                     .put("favoriteAction", favoriteAction).put("favoriteVersion", favoriteVersion)
                     .put("descriptionAction", descriptionAction).put("descriptionVersion", descriptionVersion)
                     .put("dateAction", dateAction).put("dateVersion", dateVersion)
@@ -189,6 +192,7 @@ public final class PhotosFreeMove {
             j.photoResolutionChecked = o.optBoolean("photoResolutionChecked");
             j.video = o.optBoolean("video");
             j.exportedStill = o.optBoolean("exportedStill");
+            j.acceptConverted = o.optBoolean("acceptConverted");
             j.mime = o.optString("mime", null);
             j.copyUri = o.optString("copyUri", null);
             j.copyKey = o.optString("copyKey", null);
@@ -376,6 +380,15 @@ public final class PhotosFreeMove {
      * starts over. Returns how many.
      */
     public static int retryStopped(Context context) {
+        return retry(context, false);
+    }
+
+    /** Goes again for the videos stopped only because Google serves a smaller converted file, and accepts that file. */
+    public static int acceptConvertedVideos(Context context) {
+        return retry(context, true);
+    }
+
+    private static int retry(Context context, boolean convertedOnly) {
         int n = 0;
         synchronized (LOCK) {
             load(context);
@@ -384,6 +397,10 @@ public final class PhotosFreeMove {
             paused = false;
             for (Job j : jobs) {
                 if (j.state != FAILED) continue;
+                if (convertedOnly) {
+                    if (!convertedVideo(j)) continue;
+                    j.acceptConverted = true;
+                }
                 CloudCopy copy;
                 String mediaKey = null;
                 try (SQLiteDatabase db = open(context, j.account)) {
@@ -635,6 +652,7 @@ public final class PhotosFreeMove {
         prepared.origName = job.origName;
         prepared.video = job.video;
         prepared.exportedStill = job.exportedStill;
+        prepared.acceptConverted = job.acceptConverted;
         prepared.mime = job.mime;
         try {
             checkCopyRunning();
@@ -1387,7 +1405,7 @@ public final class PhotosFreeMove {
             if (retrieveOriginal) still = stillFromDownload(context, stage, j.name, cloudPng);
             if (j.video) {
                 verifyVideoResolution(stage, j, originalDuration);
-                if (j.fromCloud) verifyVideoSize(stage, originalSize);
+                if (j.fromCloud && !j.acceptConverted) verifyVideoSize(stage, originalSize);
                 PhotosVideoDates.writeCaptureTime(stage, j.sourceUtc);
             } else {
                 BitmapFactory.Options bounds = new BitmapFactory.Options();
@@ -1661,8 +1679,15 @@ public final class PhotosFreeMove {
     private static void verifyVideoSize(File stage, long originalSize) throws IOException {
         if (originalSize > 0 && stage.length() < originalSize - originalSize / 10) {
             throw new IOException("Photos downloaded " + PhotosLibrary.size(stage.length()) + " instead of the original "
-                    + PhotosLibrary.size(originalSize) + ", probably a converted video; nothing uploaded, original kept");
+                    + PhotosLibrary.size(originalSize) + ", " + CONVERTED_VIDEO + "; nothing uploaded, original kept");
         }
+    }
+
+    private static final String CONVERTED_VIDEO = "probably a converted video";
+
+    /** Stopped only because Google serves a smaller converted video, which the user can choose to accept. */
+    public static boolean convertedVideo(Job j) {
+        return j.state == FAILED && j.video && j.fromCloud && !j.acceptConverted && j.note.contains(CONVERTED_VIDEO);
     }
 
     /** A full decode, so a cut-off or damaged download is not uploaded in place of the original. */
