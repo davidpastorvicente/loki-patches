@@ -52,6 +52,8 @@ For cloud-only HEIC and HEIF photos on Photos `8.4.0.1038368332`, **Make free** 
 
 For cloud PNGs, Loki requests the original PNG first. If Google only provides a JPEG, Loki keeps the base name and changes the extension to `.jpg`, without re-encoding Google's JPEG. It requires the exact resolution and verifies the filename, metadata and free storage before moving the old copy to Trash. A JPEG supplied by Google may differ from the PNG even at the same resolution.
 
+When a photo's file is in a different format than its extension says, such as a JPEG named `.webp`, Android would add a second extension to the copy. Loki keeps the base name and uses the extension of the file's real format, such as `.jpg`, without changing the image.
+
 Loki starts each upload as soon as Photos indexes its local copy. While waiting for the cloud copy, the report shows any queue, retry or failure status available from Google Photos. Once Google has confirmed a free copy, Loki can prepare up to three files at once, independently of uploads and quota checks.
 
 ## Questions

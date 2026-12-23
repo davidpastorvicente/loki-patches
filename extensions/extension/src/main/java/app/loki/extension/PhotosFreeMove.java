@@ -1248,7 +1248,12 @@ public final class PhotosFreeMove {
         try {
             ContentValues values = new ContentValues();
             values.put(MediaStore.MediaColumns.RELATIVE_PATH, where);
-            if (j.origName != null) values.put(MediaStore.MediaColumns.DISPLAY_NAME, j.origName);
+            String name = j.origName;
+            // A copy named for its real format keeps that extension; Android would append it to the old one.
+            if (name != null && j.name != null && !name.equals(j.name) && stillBaseName(name).equals(stillBaseName(j.name))) {
+                name = j.name;
+            }
+            if (name != null) values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
             context.getContentResolver().update(Uri.parse(j.copyUri), values, null, null);
             pruneCollisionFolders();
             j.note = j.note + " \u00b7 now in " + where.replaceAll("/$", "");
@@ -1394,6 +1399,7 @@ public final class PhotosFreeMove {
                 verifyStagedResolution(j, bounds.outWidth, bounds.outHeight);
                 verifyCompleteImage(still, bounds.outWidth, bounds.outHeight);
                 usePhotoFormat(j, bounds.outMimeType, expectedHeifMime, cloudPng, retrieveOriginal, originalHasMotion);
+                matchExtensionToFormat(j, still, bounds.outMimeType);
                 if (needsExactStill(j) && !atLeastResolution(j.sourceWidth, j.sourceHeight, bounds.outWidth, bounds.outHeight)) {
                     throw new IOException("The downloaded still has different dimensions; original kept");
                 }
@@ -1441,6 +1447,37 @@ public final class PhotosFreeMove {
                 job.name = stillBaseName(job.name) + ("image/heic".equals(job.mime) ? ".heic" : ".heif");
             }
         }
+    }
+
+    /**
+     * Android appends the format's extension to a file named for another format, so a JPEG saved as .webp would
+     * upload as .webp.jpg. Name the copy for the format its bytes are in, the way a PNG Google only serves as JPEG is.
+     */
+    private static void matchExtensionToFormat(Job job, File file, String actualMime) throws IOException {
+        if (job.name == null || job.name.isEmpty() || actualMime == null || !actualMime.equals(sniffImageMime(file))) return;
+        int dot = job.name.lastIndexOf('.');
+        String named = dot <= 0 ? null : android.webkit.MimeTypeMap.getSingleton()
+                .getMimeTypeFromExtension(job.name.substring(dot + 1).toLowerCase(Locale.ROOT));
+        if (actualMime.equals(named)) return;
+        String extension = "image/jpeg".equals(actualMime) ? "jpg"
+                : android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(actualMime);
+        if (extension != null) job.name = stillBaseName(job.name) + "." + extension;
+    }
+
+    /** The format from the file's signature, for the formats whose signature is unambiguous. */
+    private static String sniffImageMime(File file) throws IOException {
+        byte[] head = new byte[12];
+        int read = 0;
+        try (InputStream in = new FileInputStream(file)) {
+            for (int n; read < head.length && (n = in.read(head, read, head.length - read)) > 0; ) read += n;
+        }
+        if (read >= 3 && (head[0] & 0xff) == 0xff && (head[1] & 0xff) == 0xd8 && (head[2] & 0xff) == 0xff) return "image/jpeg";
+        if (read >= 8 && (head[0] & 0xff) == 0x89 && head[1] == 'P' && head[2] == 'N' && head[3] == 'G'
+                && head[4] == '\r' && head[5] == '\n' && head[6] == 0x1a && head[7] == '\n') return "image/png";
+        if (read >= 6 && head[0] == 'G' && head[1] == 'I' && head[2] == 'F' && head[3] == '8') return "image/gif";
+        if (read >= 12 && head[0] == 'R' && head[1] == 'I' && head[2] == 'F' && head[3] == 'F'
+                && head[8] == 'W' && head[9] == 'E' && head[10] == 'B' && head[11] == 'P') return "image/webp";
+        return null;
     }
 
     /** Android renames a file whose extension does not match its MIME type, so keep .mov and others as they are. */
