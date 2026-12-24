@@ -1407,7 +1407,7 @@ public final class PhotosFreeMove {
             }
             if (retrieveOriginal) still = stillFromDownload(context, stage, j.name, cloudPng);
             if (j.video) {
-                verifyVideoResolution(stage, j, originalDuration);
+                verifyVideoResolution(stage, j, originalDuration, originalSize);
                 if (j.fromCloud && (j.waived & WAIVE_SIZE) == 0) verifyVideoSize(stage, originalSize);
                 PhotosVideoDates.writeCaptureTime(stage, j.sourceUtc);
             } else {
@@ -1644,7 +1644,7 @@ public final class PhotosFreeMove {
         return request.build();
     }
 
-    private static void verifyVideoResolution(File stage, Job job, long originalDuration) throws IOException {
+    private static void verifyVideoResolution(File stage, Job job, long originalDuration, long originalSize) throws IOException {
         MediaMetadataRetriever media = new MediaMetadataRetriever();
         int width, height;
         long duration;
@@ -1660,7 +1660,10 @@ public final class PhotosFreeMove {
             media.release();
         }
         verifyStagedResolution(job, width, height);
-        if ((job.waived & WAIVE_LENGTH) == 0 && originalDuration > 0 && !sameDuration(duration, originalDuration)) {
+        // A download with exactly the original's byte count is the original file; Photos may list another length
+        // for it, for example the video track's instead of the container's.
+        boolean sameFile = originalSize > 0 && stage.length() == originalSize;
+        if ((job.waived & WAIVE_LENGTH) == 0 && !sameFile && originalDuration > 0 && !sameDuration(duration, originalDuration)) {
             throw new IOException("The video is " + seconds(duration) + " long instead of " + seconds(originalDuration)
                     + "; nothing uploaded, original kept");
         }
