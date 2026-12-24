@@ -846,7 +846,7 @@ public final class PhotosFreeMove {
 
     private static boolean checkCloudResolution(Job job, int width, int height, CloudCopy copy, long now) {
         if (hasResolution(width, height) && hasResolution(copy.width, copy.height)) {
-            boolean noDownsize = atLeastResolution(copy.width, copy.height, width, height);
+            boolean noDownsize = atLeastResolution(copy.width, copy.height, width, height, job.video ? VIDEO_ROUNDING : 0);
             if (noDownsize && (!needsExactStill(job) || atLeastResolution(width, height, copy.width, copy.height))) return true;
             fail(job, "The free copy has " + (noDownsize ? "different" : "lower") + " resolution (" + resolution(copy.width, copy.height)
                     + " instead of " + resolution(width, height) + "); original kept");
@@ -1708,7 +1708,7 @@ public final class PhotosFreeMove {
     }
 
     private static void verifyStagedResolution(Job job, int width, int height) throws IOException {
-        if (!atLeastResolution(width, height, job.sourceWidth, job.sourceHeight)) {
+        if (!atLeastResolution(width, height, job.sourceWidth, job.sourceHeight, job.video ? VIDEO_ROUNDING : 0)) {
             String source = job.fromCloud ? "Photos downloaded" : "The phone file is";
             throw new IOException(source + " " + resolution(width, height) + " instead of "
                     + resolution(job.sourceWidth, job.sourceHeight) + "; nothing uploaded, original kept");
@@ -1724,10 +1724,17 @@ public final class PhotosFreeMove {
                 && (job.video || (job.sourceWall != 0 && job.photoResolutionChecked));
     }
 
+    /** Video encoders round odd sizes (405 × 720 becomes 404 × 720), so a video may be one pixel short. */
+    private static final int VIDEO_ROUNDING = 1;
+
     private static boolean atLeastResolution(int width, int height, int originalWidth, int originalHeight) {
+        return atLeastResolution(width, height, originalWidth, originalHeight, 0);
+    }
+
+    private static boolean atLeastResolution(int width, int height, int originalWidth, int originalHeight, int slack) {
         // The library and the file can report the same rotated media with width and height swapped.
-        return Math.min(width, height) >= Math.min(originalWidth, originalHeight)
-                && Math.max(width, height) >= Math.max(originalWidth, originalHeight);
+        return Math.min(width, height) + slack >= Math.min(originalWidth, originalHeight)
+                && Math.max(width, height) + slack >= Math.max(originalWidth, originalHeight);
     }
 
     private static String resolution(int width, int height) {
