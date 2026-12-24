@@ -2637,25 +2637,7 @@ public class SettingsActivity extends Activity {
                 toast(n + (n == 1 ? " item" : " items") + " going again");
                 refresh();
             }));
-            int converted = 0;
-            for (app.loki.extension.PhotosFreeMove.Job j : jobs) {
-                if (app.loki.extension.PhotosFreeMove.convertedVideo(j)) converted++;
-            }
-            if (converted > 0) {
-                int count = converted;
-                buttons.add(photosButton("Use Google's video", false, () ->
-                        ask("Use Google's converted video?").setMessage(tr("Google Photos only provides a converted, "
-                                + "smaller version of " + count + (count == 1 ? " stopped video" : " stopped videos")
-                                + ". Its free copy would have lower quality than the original. Loki still checks the "
-                                + "length, resolution, date, location, albums and other details before moving the "
-                                + "original to Trash."))
-                                .setPositiveButton(tr("Use it"), (d, w) -> {
-                                    int n = app.loki.extension.PhotosFreeMove.acceptConvertedVideos(this);
-                                    toast(n + (n == 1 ? " item" : " items") + " going again");
-                                    refresh();
-                                })
-                                .show()));
-            }
+            addAcceptButtons(buttons, jobs);
         }
         List<TextView> clear = new ArrayList<>();
         // With only one kind finished, Clear finished already does what Clear done would.
@@ -2678,7 +2660,8 @@ public class SettingsActivity extends Activity {
             content.addView(row);
         }
         photosFooter("Empty Trash in Photos to get the space back. Retry stopped tries the stopped items again; Use "
-                + "Google's video retries the videos stopped as converted, accepting Google's smaller file; Clear "
+                + "Google's video, Accept length and Accept resolution retry the videos stopped on that check, accepting "
+                + "the file Google provides; Clear "
                 + "done removes only the done items from this list and keeps the stopped ones; Clear finished removes "
                 + "done and stopped items and deletes stopped items' leftover files in Loki free copies (nothing in "
                 + "Google Photos changes).", FREE,
@@ -3093,6 +3076,40 @@ public class SettingsActivity extends Activity {
         view.setGravity(gravity);
         view.setPadding(0, dp(above), 0, dp(below));
         return view;
+    }
+
+    /** One button per check that stopped videos on, each accepting Google's different file for them. */
+    private void addAcceptButtons(List<TextView> buttons, List<app.loki.extension.PhotosFreeMove.Job> jobs) {
+        Object[][] kinds = {
+                {app.loki.extension.PhotosFreeMove.WAIVE_SIZE, "Use Google's video", "Use Google's converted video?",
+                        "Google Photos only provides a converted, smaller version of ",
+                        "The free copy would have lower quality than the original."},
+                {app.loki.extension.PhotosFreeMove.WAIVE_LENGTH, "Accept length", "Accept a different length?",
+                        "Google Photos only provides a video with a different length for ",
+                        "The free copy may not be the same video as the original, so look at it in Photos first."},
+                {app.loki.extension.PhotosFreeMove.WAIVE_RESOLUTION, "Accept resolution", "Accept a lower resolution?",
+                        "Google Photos only provides a video with a lower resolution for ",
+                        "The free copy would have lower quality than the original."},
+        };
+        for (Object[] kind : kinds) {
+            int waiver = (Integer) kind[0];
+            int count = 0;
+            for (app.loki.extension.PhotosFreeMove.Job j : jobs) {
+                if (app.loki.extension.PhotosFreeMove.acceptable(j) == waiver) count++;
+            }
+            if (count == 0) continue;
+            String what = count + (count == 1 ? " stopped video. " : " stopped videos. ");
+            buttons.add(photosButton((String) kind[1], false, () ->
+                    ask((String) kind[2]).setMessage(tr(kind[3] + what + kind[4] + " Loki still checks the other details "
+                            + "(date, location, albums and more) before moving the original to Trash, and you can restore it "
+                            + "from Trash until you empty it."))
+                            .setPositiveButton(tr("Use it"), (d, w) -> {
+                                int n = app.loki.extension.PhotosFreeMove.acceptStopped(this, waiver);
+                                toast(n + (n == 1 ? " item" : " items") + " going again");
+                                refresh();
+                            })
+                            .show()));
+        }
     }
 
     /** Dialog builder that already carries the screen's theme, a title and a Cancel button. */

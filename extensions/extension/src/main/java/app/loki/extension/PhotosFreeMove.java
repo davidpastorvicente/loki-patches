@@ -123,8 +123,8 @@ public final class PhotosFreeMove {
         public boolean video;
         /** The available still is uploaded as delivered, with no format conversion or capture metadata edits. */
         boolean exportedStill;
-        /** The user accepted Google's converted video, which is smaller than the original. */
-        boolean acceptConverted;
+        /** Checks the user chose to skip for this video (WAIVE_ flags), because Google only serves a different file. */
+        int waived;
         public String mime;
         public String copyUri;
         public String copyKey;
@@ -162,7 +162,7 @@ public final class PhotosFreeMove {
                     .put("sourceUtc", sourceUtc).put("sourceWall", sourceWall)
                     .put("sourceWidth", sourceWidth).put("sourceHeight", sourceHeight)
                     .put("photoResolutionChecked", photoResolutionChecked)
-                    .put("video", video).put("exportedStill", exportedStill).put("acceptConverted", acceptConverted)
+                    .put("video", video).put("exportedStill", exportedStill).put("waived", waived)
                     .put("mime", mime).put("copyUri", copyUri)
                     .put("favoriteAction", favoriteAction).put("favoriteVersion", favoriteVersion)
                     .put("descriptionAction", descriptionAction).put("descriptionVersion", descriptionVersion)
@@ -192,7 +192,7 @@ public final class PhotosFreeMove {
             j.photoResolutionChecked = o.optBoolean("photoResolutionChecked");
             j.video = o.optBoolean("video");
             j.exportedStill = o.optBoolean("exportedStill");
-            j.acceptConverted = o.optBoolean("acceptConverted");
+            j.waived = o.optInt("waived", o.optBoolean("acceptConverted") ? WAIVE_SIZE : 0);
             j.mime = o.optString("mime", null);
             j.copyUri = o.optString("copyUri", null);
             j.copyKey = o.optString("copyKey", null);
@@ -380,15 +380,15 @@ public final class PhotosFreeMove {
      * starts over. Returns how many.
      */
     public static int retryStopped(Context context) {
-        return retry(context, false);
+        return retry(context, 0);
     }
 
-    /** Goes again for the videos stopped only because Google serves a smaller converted file, and accepts that file. */
-    public static int acceptConvertedVideos(Context context) {
-        return retry(context, true);
+    /** Goes again for the videos stopped on this check (a WAIVE_ flag), skipping it for them. */
+    public static int acceptStopped(Context context, int waiver) {
+        return retry(context, waiver);
     }
 
-    private static int retry(Context context, boolean convertedOnly) {
+    private static int retry(Context context, int waiver) {
         int n = 0;
         synchronized (LOCK) {
             load(context);
@@ -397,9 +397,9 @@ public final class PhotosFreeMove {
             paused = false;
             for (Job j : jobs) {
                 if (j.state != FAILED) continue;
-                if (convertedOnly) {
-                    if (!convertedVideo(j)) continue;
-                    j.acceptConverted = true;
+                if (waiver != 0) {
+                    if (acceptable(j) != waiver) continue;
+                    j.waived |= waiver;
                 }
                 CloudCopy copy;
                 String mediaKey = null;
@@ -652,7 +652,7 @@ public final class PhotosFreeMove {
         prepared.origName = job.origName;
         prepared.video = job.video;
         prepared.exportedStill = job.exportedStill;
-        prepared.acceptConverted = job.acceptConverted;
+        prepared.waived = job.waived;
         prepared.mime = job.mime;
         try {
             checkCopyRunning();
@@ -847,7 +847,10 @@ public final class PhotosFreeMove {
     private static boolean checkCloudResolution(Job job, int width, int height, CloudCopy copy, long now) {
         if (hasResolution(width, height) && hasResolution(copy.width, copy.height)) {
             boolean noDownsize = atLeastResolution(copy.width, copy.height, width, height, job.video ? VIDEO_ROUNDING : 0);
-            if (noDownsize && (!needsExactStill(job) || atLeastResolution(width, height, copy.width, copy.height))) return true;
+            boolean accepted = job.video && (job.waived & WAIVE_RESOLUTION) != 0;
+            if (accepted || (noDownsize && (!needsExactStill(job) || atLeastResolution(width, height, copy.width, copy.height)))) {
+                return true;
+            }
             fail(job, "The free copy has " + (noDownsize ? "different" : "lower") + " resolution (" + resolution(copy.width, copy.height)
                     + " instead of " + resolution(width, height) + "); original kept");
         } else if (now - job.since >= SETTLE + INDEX_WAIT) {
@@ -1405,7 +1408,7 @@ public final class PhotosFreeMove {
             if (retrieveOriginal) still = stillFromDownload(context, stage, j.name, cloudPng);
             if (j.video) {
                 verifyVideoResolution(stage, j, originalDuration);
-                if (j.fromCloud && !j.acceptConverted) verifyVideoSize(stage, originalSize);
+                if (j.fromCloud && (j.waived & WAIVE_SIZE) == 0) verifyVideoSize(stage, originalSize);
                 PhotosVideoDates.writeCaptureTime(stage, j.sourceUtc);
             } else {
                 BitmapFactory.Options bounds = new BitmapFactory.Options();
@@ -1657,7 +1660,7 @@ public final class PhotosFreeMove {
             media.release();
         }
         verifyStagedResolution(job, width, height);
-        if (originalDuration > 0 && !sameDuration(duration, originalDuration)) {
+        if ((job.waived & WAIVE_LENGTH) == 0 && originalDuration > 0 && !sameDuration(duration, originalDuration)) {
             throw new IOException("The video is " + seconds(duration) + " long instead of " + seconds(originalDuration)
                     + "; nothing uploaded, original kept");
         }
@@ -1684,10 +1687,18 @@ public final class PhotosFreeMove {
     }
 
     private static final String CONVERTED_VIDEO = "probably a converted video";
+    private static final String OTHER_LENGTH = " long instead of ";
 
-    /** Stopped only because Google serves a smaller converted video, which the user can choose to accept. */
-    public static boolean convertedVideo(Job j) {
-        return j.state == FAILED && j.video && j.fromCloud && !j.acceptConverted && j.note.contains(CONVERTED_VIDEO);
+    /** Checks a video stopped on because Google only serves a different file, which the user can choose to accept. */
+    public static final int WAIVE_SIZE = 1, WAIVE_LENGTH = 2, WAIVE_RESOLUTION = 4;
+
+    /** The one check this stopped video failed and the user may still accept, or 0. */
+    public static int acceptable(Job j) {
+        if (j.state != FAILED || !j.video || !j.fromCloud) return 0;
+        int kind = j.note.contains(CONVERTED_VIDEO) ? WAIVE_SIZE
+                : j.note.contains(OTHER_LENGTH) ? WAIVE_LENGTH
+                : j.note.contains("Photos downloaded ") && j.note.contains(" \u00d7 ") ? WAIVE_RESOLUTION : 0;
+        return (j.waived & kind) == 0 ? kind : 0;
     }
 
     /** A full decode, so a cut-off or damaged download is not uploaded in place of the original. */
@@ -1708,7 +1719,8 @@ public final class PhotosFreeMove {
     }
 
     private static void verifyStagedResolution(Job job, int width, int height) throws IOException {
-        if (!atLeastResolution(width, height, job.sourceWidth, job.sourceHeight, job.video ? VIDEO_ROUNDING : 0)) {
+        if ((job.waived & WAIVE_RESOLUTION) == 0
+                && !atLeastResolution(width, height, job.sourceWidth, job.sourceHeight, job.video ? VIDEO_ROUNDING : 0)) {
             String source = job.fromCloud ? "Photos downloaded" : "The phone file is";
             throw new IOException(source + " " + resolution(width, height) + " instead of "
                     + resolution(job.sourceWidth, job.sourceHeight) + "; nothing uploaded, original kept");
