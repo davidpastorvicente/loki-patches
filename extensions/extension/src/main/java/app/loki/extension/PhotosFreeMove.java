@@ -70,9 +70,13 @@ public final class PhotosFreeMove {
     private static final long INDEX_WAIT = 3 * 60_000L, SETTLE = 2 * 60_000L, UPLOAD_WAIT = 6 * 3600_000L, POLL = 5_000L;
 
     public static final int QUEUED = 0, COPIED = 1, INDEXED = 2, UPLOADING = 3, FREE = 4, DONE = 5, FAILED = 6;
-    /** Maximum items in flight at once, to bound the number of copies on the phone. */
-    static final int BATCH = 50;
-    private static final int COPY_WORKERS = 3;
+    /**
+     * Items in flight at once are bounded by their total size, so many small photos move together while large videos
+     * go a few at a time, and by a count, which bounds the work of each pass over them.
+     */
+    static final long BATCH_BYTES = 1L << 30;
+    static final int BATCH = 200;
+    private static final int COPY_WORKERS = 6;
     private static final String ORIGINAL_TRASHED = "Old copy in Trash";
     private static final String MOTION_HEIF_KEPT = "This HEIC or HEIF is a Live Photo or motion photo; Loki cannot transfer both parts. Original kept";
 
@@ -606,16 +610,24 @@ public final class PhotosFreeMove {
     private static void queueCopies(Context context, ExecutorService copies, List<CopyResult> completed) {
         int preparing = 0;
         int inFlight = 0;
+        long inFlightBytes = 0;
         boolean provenFree = false;
         for (Job j : jobs) {
             if (j.preparing) preparing++;
-            if (j.preparing || (j.state > QUEUED && j.state < DONE)) inFlight++;
+            if (j.preparing || (j.state > QUEUED && j.state < DONE)) {
+                inFlight++;
+                inFlightBytes += size(j);
+            }
             if ((j.state == FREE || j.state == DONE) && !unproven) provenFree = true;
         }
         int slots = Math.min(COPY_WORKERS - preparing, (provenFree ? BATCH : 1) - inFlight);
         for (Job j : jobs) {
             if (slots <= 0 || stop) break;
             if (j.state != QUEUED || j.preparing) continue;
+            // An item larger than the whole budget still goes, alone.
+            if (inFlight > 0 && inFlightBytes + size(j) > BATCH_BYTES) break;
+            inFlight++;
+            inFlightBytes += size(j);
             j.preparing = true;
             copies.execute(() -> {
                 CopyResult result = prepareCopy(context, j);
@@ -626,6 +638,11 @@ public final class PhotosFreeMove {
             });
             slots--;
         }
+    }
+
+    /** The size of its copy on the phone: the local file's, or Google's when the original is only in the cloud. */
+    private static long size(Job j) {
+        return Math.max(j.bytes, j.chargedBytes);
     }
 
     private static final class CopyResult {

@@ -56,7 +56,7 @@ For cloud PNGs, Loki requests the original PNG first. If Google only provides a 
 
 When a photo's file is in a different format than its extension says, such as a JPEG named `.webp`, Android would add a second extension to the copy. Loki keeps the base name and uses the extension of the file's real format, such as `.jpg`, without changing the image.
 
-Loki starts each upload as soon as Photos indexes its local copy. While waiting for the cloud copy, the report shows any queue, retry or failure status available from Google Photos. Once Google has confirmed a free copy, Loki can prepare up to three files at once, independently of uploads and quota checks.
+Loki starts each upload as soon as Photos indexes its local copy. While waiting for the cloud copy, the report shows any queue, retry or failure status available from Google Photos. Once Google has confirmed a free copy, Loki can prepare up to six files at once, independently of uploads and quota checks, and keeps up to 1 GB (at most 200 items) in progress; a single larger item moves on its own.
 
 ## Questions
 
