@@ -31,7 +31,7 @@ private fun Method.loads(string: String) = implementation?.instructions?.any {
 private const val PLAY_SERVICES_PROVIDER = "Landroidx/credentials/playservices/CredentialProviderPlayServicesImpl;"
 
 /** Play services under its own name or MicroG-RE's: the shared rename may run before or after this patch. */
-private val GMS_PACKAGES = setOf("com.google.android.gms", "app.revanced.android.gms")
+private val GMS_PACKAGES = setOf("com.google.android.gms", "app.morphe.android.gms")
 
 private fun Method.readsPlayServicesProvider() = implementation?.instructions?.any {
     ((it as? ReferenceInstruction)?.reference as? FieldReference)?.definingClass == PLAY_SERVICES_PROVIDER
