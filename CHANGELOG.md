@@ -1,3 +1,13 @@
+## 3.11.0.4 (2026-12-25)
+
+### New Features
+- **Google Photos:** Rename Clear finished to Clear all.
+
+### Fixes
+- **Google Photos:** Picking a stopped item again retries it instead of adding it twice.
+
+**89 patches for 14 apps.** Full list in the [README](https://github.com/davidpastorvicente/loki-patches#apps).
+
 ## 3.11.0.3 (2026-12-25)
 
 ### Fixes
