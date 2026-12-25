@@ -329,8 +329,19 @@ public final class PhotosFreeMove {
                 Uri source = item.uri != null ? item.uri : item.cloudUri(context, "REQUIRE_ORIGINAL_BYTES");
                 if (item.dedupKey == null || source == null) continue;
                 boolean known = false;
-                for (Job j : jobs) if (j.dedupKey.equals(item.dedupKey) && j.state != FAILED) known = true;
+                Job stopped = null;
+                for (Job j : jobs) {
+                    if (!j.dedupKey.equals(item.dedupKey)) continue;
+                    if (j.state != FAILED) known = true;
+                    else stopped = j;
+                }
                 if (known) continue;
+                // Picked again after it stopped: retry that row rather than add a second one, which would upload
+                // another copy next to a free copy the stopped row may already have.
+                if (stopped != null) {
+                    if (retryJob(context, stopped)) added++;
+                    continue;
+                }
                 Job j = new Job();
                 j.account = item.account;
                 j.dedupKey = item.dedupKey;
@@ -405,70 +416,75 @@ public final class PhotosFreeMove {
                     if (acceptable(j) != waiver) continue;
                     j.waived |= waiver;
                 }
-                CloudCopy copy;
-                String mediaKey = null;
-                try (SQLiteDatabase db = open(context, j.account)) {
-                    copy = uploadedCopy(db, j);
-                    // The download address saved when the item was queued can hold an id Google no longer serves.
-                    if (j.fromCloud && copy == null) mediaKey = PhotosLibrary.mediaKey(db, j.dedupKey);
-                    if (copy != null && copy.chargedBytes == 0 && j.dateAction > 0) {
-                        CloudCopy original = readCloudCopy(db, j.dedupKey);
-                        if (original != null && !sameCaptureTime(original.captureUtc, original.captureWall, copy)
-                                && !PhotosInternals.metadataActionPending(context, j.account, j.dateAction)) {
-                            j.dateAction = 0;
-                            j.dateVersion = -1;
-                        }
-                    }
-                } catch (Exception error) {
-                    j.note = "Could not check the existing copy before retrying; original kept: " + PhotosInternals.root(error);
-                    continue;
-                }
-                if (copy != null && copy.chargedBytes == 0) {
-                    if (!hasCheckedSource(j) || j.favoriteAction < 0 || j.descriptionAction < 0 || j.dateAction < 0) {
-                        j.note = "The existing free copy cannot be verified. Move that copy to Trash before retrying; original kept";
-                        continue;
-                    }
-                    // The copy may have finished uploading after this item stopped, so wait the full settle time
-                    // before the second quota check.
-                    j.state = FREE;
-                    j.since = System.currentTimeMillis();
-                } else if (copy != null) {
-                    j.note = "The new copy counts against your storage. Move it to Trash in Photos before retrying; "
-                            + "original kept";
-                    continue;
-                } else {
-                    // Start over with a new staged file instead of leaving the old one behind.
-                    deleteCopy(context, j);
-                    Uri source = PhotosLibrary.cloudUri(context, j.account, mediaKey, j.video, j.mime, "REQUIRE_ORIGINAL_BYTES");
-                    if (source != null) j.sourceUri = source.toString();
-                    j.state = QUEUED;
-                    j.copyUri = null;
-                    j.copyKey = null;
-                    j.exportedStill = false;
-                    j.favoriteAction = 0;
-                    j.favoriteVersion = -1;
-                    j.descriptionAction = 0;
-                    j.descriptionVersion = -1;
-                    j.dateAction = 0;
-                    j.dateVersion = -1;
-                    j.photoResolutionChecked = false;
-                }
-                j.note = "";
-                j.metadataStarted = 0;
-                j.favoriteSettled = 0;
-                j.descriptionStarted = 0;
-                j.descriptionSettled = 0;
-                j.dateStarted = 0;
-                j.locationEditStarted = 0;
-                j.noPlaceFound = 0;
-                j.dateSettled = 0;
-                n++;
+                if (retryJob(context, j)) n++;
             }
             save(context);
         }
         start(context);
         PhotosFreeMoveService.start(context);
         return n;
+    }
+
+    /** Called under LOCK. Sends one stopped item again, see {@link #retryStopped}; false (with a note) if it must wait for the user. */
+    private static boolean retryJob(Context context, Job j) {
+        CloudCopy copy;
+        String mediaKey = null;
+        try (SQLiteDatabase db = open(context, j.account)) {
+            copy = uploadedCopy(db, j);
+            // The download address saved when the item was queued can hold an id Google no longer serves.
+            if (j.fromCloud && copy == null) mediaKey = PhotosLibrary.mediaKey(db, j.dedupKey);
+            if (copy != null && copy.chargedBytes == 0 && j.dateAction > 0) {
+                CloudCopy original = readCloudCopy(db, j.dedupKey);
+                if (original != null && !sameCaptureTime(original.captureUtc, original.captureWall, copy)
+                        && !PhotosInternals.metadataActionPending(context, j.account, j.dateAction)) {
+                    j.dateAction = 0;
+                    j.dateVersion = -1;
+                }
+            }
+        } catch (Exception error) {
+            j.note = "Could not check the existing copy before retrying; original kept: " + PhotosInternals.root(error);
+            return false;
+        }
+        if (copy != null && copy.chargedBytes == 0) {
+            if (!hasCheckedSource(j) || j.favoriteAction < 0 || j.descriptionAction < 0 || j.dateAction < 0) {
+                j.note = "The existing free copy cannot be verified. Move that copy to Trash before retrying; original kept";
+                return false;
+            }
+            // The copy may have finished uploading after this item stopped, so wait the full settle time
+            // before the second quota check.
+            j.state = FREE;
+            j.since = System.currentTimeMillis();
+        } else if (copy != null) {
+            j.note = "The new copy counts against your storage. Move it to Trash in Photos before retrying; "
+                    + "original kept";
+            return false;
+        } else {
+            // Start over with a new staged file instead of leaving the old one behind.
+            deleteCopy(context, j);
+            Uri source = PhotosLibrary.cloudUri(context, j.account, mediaKey, j.video, j.mime, "REQUIRE_ORIGINAL_BYTES");
+            if (source != null) j.sourceUri = source.toString();
+            j.state = QUEUED;
+            j.copyUri = null;
+            j.copyKey = null;
+            j.exportedStill = false;
+            j.favoriteAction = 0;
+            j.favoriteVersion = -1;
+            j.descriptionAction = 0;
+            j.descriptionVersion = -1;
+            j.dateAction = 0;
+            j.dateVersion = -1;
+            j.photoResolutionChecked = false;
+        }
+        j.note = "";
+        j.metadataStarted = 0;
+        j.favoriteSettled = 0;
+        j.descriptionStarted = 0;
+        j.descriptionSettled = 0;
+        j.dateStarted = 0;
+        j.locationEditStarted = 0;
+        j.noPlaceFound = 0;
+        j.dateSettled = 0;
+        return true;
     }
 
     public static void stop() {
