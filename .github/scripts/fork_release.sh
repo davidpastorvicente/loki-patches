@@ -16,18 +16,16 @@ base=$(sed -n 's/^version *= *//p' gradle.properties | tr -d '[:space:]')
 
 git fetch --quiet --tags origin
 last=$(git tag --list "v$base-$suffix.*" --sort=-v:refname | head -1)
-if [ -n "$last" ]; then
-    n=$(( ${last##*.} + 1 ))
-    since="$last"
-else
-    n=1
-    since="v$base"
-fi
+n=1
+[ -n "$last" ] && n=$(( ${last##*.} + 1 ))
+# The notes start at the newest fork release, which may be on an older upstream version.
+since=$(git tag --list "v*-$suffix.*" --sort=-v:refname --merged HEAD | head -1)
+[ -n "$since" ] || since="v$base"
 version="$base-$suffix.$n"
 tag="v$version"
 
 # Nothing new since the last release (for example a re-run): leave it as it is.
-if [ -n "$last" ] && [ -z "$(git log --no-merges --format=%H "$since..HEAD" -- patches extensions)" ]; then
+if [ -n "$last" ] && [ -z "$(git log --format=%H "$last..HEAD" -- patches extensions)" ]; then
     echo "No bundle changes since $last"
     exit 0
 fi
@@ -38,7 +36,11 @@ mpp="patches/build/libs/patches-$version.mpp"
 
 range="$since..HEAD"
 git rev-parse -q --verify "$since^{commit}" >/dev/null || range="HEAD"
-changes=$(git log --no-merges --invert-grep --grep='\[skip ci\]' --format='- %s' "$range" -- patches extensions | head -100)
+upstream=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --merged HEAD | grep -v -- "-$suffix\." || true)
+changes=$(git log --no-merges --invert-grep --grep='\[skip ci\]' --format='- %s' "$range" --not $upstream -- patches extensions | head -100)
+# Upstream releases merged since then.
+merged=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --merged HEAD --no-merged "$since" | grep -v -- "-$suffix\." | sort -V | tr '\n' ' ')
+[ -n "$merged" ] && changes=$(printf -- '- Merges upstream %s\n%s' "${merged% }" "$changes")
 notes=$(printf '## %s (%s)\n\nBased on upstream v%s.\n\n### Changes\n%s\n' \
     "$version" "$(date -u +%F)" "$base" "${changes:-- Rebuilt from upstream v$base.}")
 
