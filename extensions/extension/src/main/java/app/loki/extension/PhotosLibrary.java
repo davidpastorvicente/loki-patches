@@ -80,6 +80,42 @@ public final class PhotosLibrary {
         }
     }
 
+    static final class UploadProgress {
+        final String note;
+        final boolean failed;
+
+        UploadProgress(String note, boolean failed) {
+            this.note = note;
+            this.failed = failed;
+        }
+    }
+
+    /** Photos' own backup status for an already indexed copy, independent of the cloud library cache. */
+    static UploadProgress uploadProgress(SQLiteDatabase db, String key, long now) {
+        if (key == null) return null;
+        Set<String> available = columns(db, "backup_item_status");
+        if (!available.contains("dedup_key") || !available.contains("state")) return null;
+        String failure = available.contains("permanent_failure_reason") ? "permanent_failure_reason" : "0";
+        String retry = available.contains("next_attempt_timestamp") ? "next_attempt_timestamp" : "0";
+        String attempts = available.contains("upload_attempt_count") ? "upload_attempt_count" : "0";
+        String unlocked = available.contains("in_locked_folder") ? " AND in_locked_folder = 0" : "";
+        try (Cursor c = db.rawQuery("SELECT state, " + failure + ", " + retry + ", " + attempts
+                + " FROM backup_item_status WHERE dedup_key = ?" + unlocked + " LIMIT 1", new String[]{key})) {
+            if (!c.moveToFirst()) return null;
+            int state = c.getInt(0);
+            if (state == STATE_FAILED) return new UploadProgress("Google Photos backup failed: " + failure(c.getInt(1)), true);
+            if (state == STATE_FINISHED) return new UploadProgress("Photos reports backup complete; waiting for a separate cloud copy", false);
+            if (state == STATE_PREVIEW_FINISHED) return new UploadProgress("Photos reports its preview backed up; waiting for the full copy", false);
+            if (state == STATE_PENDING && c.getInt(3) > 0 && c.getLong(2) > now) {
+                String time = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
+                        .format(new Date(c.getLong(2)));
+                return new UploadProgress("Google Photos scheduled another backup attempt for " + time, false);
+            }
+            if (state == STATE_PENDING) return new UploadProgress("Waiting in the Google Photos backup queue", false);
+            return null;
+        }
+    }
+
     private static String failureWhy(int code) {
         switch (code) {
             case 2: case 9: case 10: case 11: return "Usually temporary. Retry puts them back in the queue.";
@@ -117,7 +153,7 @@ public final class PhotosLibrary {
                 (write ? SQLiteDatabase.OPEN_READWRITE : SQLiteDatabase.OPEN_READONLY) | SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING);
     }
 
-    private static Set<String> columns(SQLiteDatabase db, String table) {
+    static Set<String> columns(SQLiteDatabase db, String table) {
         Set<String> out = new HashSet<>();
         try (Cursor c = db.rawQuery("PRAGMA table_info(" + table + ")", null)) {
             int name = c.getColumnIndex("name");
@@ -127,8 +163,15 @@ public final class PhotosLibrary {
         return out;
     }
 
+    /** Photos' capture_timestamp is the local clock reading stored as if it were UTC, so it is shown in UTC. */
     public static String day(long millis) {
-        return millis <= 0 ? "unknown date" : new SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(new Date(millis));
+        return millis <= 0 ? "unknown date" : captureFormat("d MMM yyyy", Locale.getDefault()).format(new Date(millis));
+    }
+
+    static SimpleDateFormat captureFormat(String pattern, Locale locale) {
+        SimpleDateFormat format = new SimpleDateFormat(pattern, locale);
+        format.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+        return format;
     }
 
     public static String size(long bytes) {
@@ -140,7 +183,7 @@ public final class PhotosLibrary {
 
     private static int year(long millis) {
         if (millis <= 0) return 0;
-        Calendar calendar = Calendar.getInstance();
+        Calendar calendar = Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"));
         calendar.setTimeInMillis(millis);
         return calendar.get(Calendar.YEAR);
     }
@@ -207,23 +250,49 @@ public final class PhotosLibrary {
         /** Google's id for the cloud copy (remote_media.media_key); null when unknown. */
         public String mediaKey;
         public String mime;
+        /** Null if the Photos metadata could not be read. */
+        public PhotosCarry.Metadata metadata;
 
         /**
-         * The item through Photos' own media provider - what Photos hands to other apps when you share a backed-up
-         * photo. With "REQUIRE_ORIGINAL_BYTES" Photos downloads Google's exact original; "SMALL" is a thumbnail.
+         * The item through Photos' own media provider. "REQUIRE_ORIGINAL_BYTES" asks for the original,
+         * but Photos can still return a smaller video stream. "SMALL" is a thumbnail.
          * Format (MediaContentIdentifier): account / type / mediakey:/KEY / size / NONE / mime / random.
          */
         public Uri cloudUri(Context context, String size) {
-            if (mediaKey == null) return null;
-            String type = mime == null || mime.isEmpty() ? (video ? "video/mp4" : "image/jpeg") : mime;
-            return new Uri.Builder().scheme("content").authority(context.getPackageName() + ".contentprovider")
-                    .appendPath(Integer.toString(account)).appendPath(video ? "2" : "1")
-                    .appendPath("mediakey:/" + mediaKey).appendPath(size).appendPath("NONE").appendPath(type)
-                    .appendPath(Integer.toString((int) (Math.random() * Integer.MAX_VALUE))).build();
+            return PhotosLibrary.cloudUri(context, account, mediaKey, video, mime, size);
         }
 
         String line() {
             return name + " \u00b7 " + folder + " \u00b7 " + day(time) + (bytes > 0 ? " \u00b7 " + size(bytes) : "");
+        }
+    }
+
+    static Uri cloudUri(Context context, int account, String mediaKey, boolean video, String mime, String size) {
+        if (mediaKey == null) return null;
+        String type = mime == null || mime.isEmpty() ? (video ? "video/mp4" : "image/jpeg") : mime;
+        return new Uri.Builder().scheme("content").authority(context.getPackageName() + ".contentprovider")
+                .appendPath(Integer.toString(account)).appendPath(video ? "2" : "1")
+                .appendPath("mediakey:/" + mediaKey).appendPath(size).appendPath("NONE").appendPath(type)
+                .appendPath(Integer.toString((int) (Math.random() * Integer.MAX_VALUE))).build();
+    }
+
+    /**
+     * Google's id for an item, as SQL over remote_media rows: a row's media_key can be Photos' temporary "local:"
+     * id, which Google cannot serve; its remote_media_key then holds Google's id. Any real id beats a temporary one.
+     */
+    static String mediaKeySql(Set<String> remote) {
+        if (!remote.contains("media_key")) return "NULL";
+        String key = remote.contains("remote_media_key") ? "COALESCE(NULLIF(remote_media_key, ''), media_key)" : "media_key";
+        return "COALESCE(MAX(CASE WHEN " + key + " NOT LIKE 'local:%' THEN " + key + " END), MAX(" + key + "))";
+    }
+
+    /** Google's id for one item, or null. */
+    static String mediaKey(SQLiteDatabase db, String dedupKey) {
+        Set<String> remote = columns(db, "remote_media");
+        String alive = remote.contains("trash_timestamp") ? " AND (trash_timestamp IS NULL OR trash_timestamp = 0)" : "";
+        try (Cursor c = db.rawQuery("SELECT " + mediaKeySql(remote) + " FROM remote_media WHERE dedup_key = ?" + alive,
+                new String[]{dedupKey})) {
+            return c.moveToFirst() && !c.isNull(0) ? c.getString(0) : null;
         }
     }
 
@@ -236,6 +305,8 @@ public final class PhotosLibrary {
 
     /** A thumbnail from Google through Photos' provider; gives up after 8 seconds so a page never waits on it. */
     private static Bitmap cloudThumb(Context context, Item item) {
+        // Opening a video with SMALL streams a low-resolution MP4, not a bitmap thumbnail.
+        if (item.video) return null;
         java.util.concurrent.Future<Bitmap> job = CLOUD_THUMBS.submit(() -> {
             try (java.io.InputStream in = context.getContentResolver().openInputStream(item.cloudUri(context, "SMALL"))) {
                 android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
@@ -592,6 +663,7 @@ public final class PhotosLibrary {
         Uri uri;
         String mediaKey;
         String mime;
+        PhotosCarry.Metadata metadata;
     }
 
     public static Audit audit(Context context) {
@@ -623,10 +695,10 @@ public final class PhotosLibrary {
                     }
                     String where = remote.contains("trash_timestamp") ? " WHERE (trash_timestamp IS NULL OR trash_timestamp = 0)" : "";
                     // One row per photo or video: the same content can appear more than once (copies, shared albums).
+                    int start = raws.size();
                     try (Cursor c = sql.rawQuery("SELECT dedup_key, MAX(capture_timestamp), MAX(COALESCE("
                             + (remote.contains("quota_charged_bytes") ? "quota_charged_bytes" : "0") + ", 0)), MAX("
-                            + (remote.contains("mime_type") ? "mime_type" : "''") + "), MAX("
-                            + (remote.contains("media_key") ? "media_key" : "NULL") + "), MAX("
+                            + (remote.contains("mime_type") ? "mime_type" : "''") + "), " + mediaKeySql(remote) + ", MAX("
                             + (remote.contains("type") ? "type" : "NULL") + ") FROM remote_media" + where
                             + " GROUP BY dedup_key", null)) {
                         while (c.moveToNext()) {
@@ -647,6 +719,15 @@ public final class PhotosLibrary {
                             }
                             raws.add(raw);
                         }
+                    }
+                    try {
+                        Map<String, PhotosCarry.Metadata> metadata = PhotosCarry.read(sql, null);
+                        for (int i = start; i < raws.size(); i++) {
+                            Raw raw = raws.get(i);
+                            if (raw.charged > 0) raw.metadata = metadata.get(raw.dedup);
+                        }
+                    } catch (RuntimeException error) {
+                        LokiLog.debug("photos storage audit: favorites and albums unavailable: " + error);
                     }
                 }
             }
@@ -704,9 +785,14 @@ public final class PhotosLibrary {
                     item.uri = here ? raw.uri : null;
                     item.mediaKey = raw.mediaKey;
                     item.mime = raw.mime;
-                    item.name = here && raw.local.name != null ? raw.local.name
-                            : (raw.video ? "VID_" : "IMG_") + new java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT)
-                            .format(new java.util.Date(raw.time)) + extension(raw.mime, raw.video);
+                    item.metadata = raw.metadata;
+                    String name = raw.metadata == null ? null : raw.metadata.filename;
+                    if (name == null && here) name = raw.local.name;
+                    if (name == null) {
+                        name = (raw.video ? "VID_" : "IMG_") + captureFormat("yyyyMMdd_HHmmss", Locale.ROOT)
+                                .format(new Date(raw.time)) + extension(raw.mime, raw.video);
+                    }
+                    item.name = name;
                     charged.add(item);
                 }
             }

@@ -27,8 +27,11 @@ import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import org.w3c.dom.Element
 
-/** Vendor id GmsCore uses where the app would otherwise name "com.google". */
-private const val GMS_CORE_VENDOR = "app.revanced"
+/**
+ * Vendor id GmsCore uses where the app would otherwise name "com.google". MicroG 8.0 and later use "app.morphe";
+ * MicroG 7 and older ("app.revanced") is installed next to it, and MicroG 8.0 copies its accounts.
+ */
+private const val GMS_CORE_VENDOR = "app.morphe"
 
 private const val GMS_CORE_PACKAGE = "$GMS_CORE_VENDOR.android.gms"
 
@@ -547,7 +550,8 @@ private val gmsCoreSupportResourcePatch = resourcePatch {
             // GmsCore reads these to know which package and certificate it should present to Google.
             metaData("$GMS_CORE_PACKAGE.SPOOFED_PACKAGE_NAME", OriginalApp.packageName)
             metaData("$GMS_CORE_PACKAGE.SPOOFED_PACKAGE_SIGNATURE", signature)
-            metaData("$GMS_CORE_VENDOR.MICROG_PACKAGE_NAME", GMS_CORE_PACKAGE)
+            // MicroG 8.0 reads this entry, under the old vendor name, to tell which apps still need the old MicroG.
+            metaData("app.revanced.MICROG_PACKAGE_NAME", GMS_CORE_PACKAGE)
             metaData("app.loki.menu.gmscore", "true")
 
             // Package visibility: without this entry Android 11+ hides GmsCore from the app.
@@ -648,6 +652,12 @@ internal fun appGmsCoreSupportPatch(
         // refused (API_KEY_ANDROID_APP_BLOCKED), push registration then fails with FIS_AUTH_ERROR, and the app never
         // gets notifications. The header gets the original certificate, the same one GmsCore already presents.
         if (originalSignatureSha1.isNotEmpty()) spoofFirebaseCertificate(originalSignatureSha1.uppercase())
+
+        // The Places API key is bound to the original package and certificate in the same way. Without them every
+        // place search is refused (REQUEST_DENIED), so the app's own Edit location screen finds no places.
+        if (originalSignatureSha1.isNotEmpty() && OriginalApp.packageName.isNotEmpty()) {
+            spoofPlacesIdentity(OriginalApp.packageName, originalSignatureSha1.uppercase())
+        }
 
         extra?.invoke(this)
     }
@@ -850,6 +860,47 @@ private fun BytecodePatchContext.spoofFirebaseCertificate(sha1: String) {
                 method.addInstructions(call, "const-string ${method.registerName(value)}, \"$sha1\"")
             }
         }
+    }
+}
+
+/**
+ * Sets the "X-Android-Package" and "X-Android-Cert" request headers of the Places SDK to the original app's. The SDK
+ * adds them in the method that also names "X-Places-Android-Sdk": each header key is built from its string constant
+ * and the value is passed to the next `put(key, Object)` call, whatever the obfuscated metadata class is called.
+ */
+private fun BytecodePatchContext.spoofPlacesIdentity(packageName: String, sha1: String) {
+    val values = mapOf("X-Android-Package" to packageName, "X-Android-Cert" to sha1)
+    fun Method.isPlacesHeaders() =
+        implementation?.instructions?.any { it.stringConstant() == "X-Places-Android-Sdk" } == true
+    val holders = mutableListOf<ClassDef>()
+    classDefForEach { classDef -> if (classDef.methods.any { it.isPlacesHeaders() }) holders += classDef }
+    var rewritten = 0
+    holders.forEach { classDef ->
+        mutableClassDefBy(classDef).methods.filter { it.isPlacesHeaders() }.forEach { method ->
+            val code = method.implementation?.instructions?.toList() ?: return@forEach
+            code.indices.reversed().forEach { index ->
+                val value = values[code[index].stringConstant()] ?: return@forEach
+                val put = (index + 1 until minOf(index + 12, code.size)).firstOrNull { at ->
+                    val instruction = code[at]
+                    val target = (instruction as? ReferenceInstruction)?.reference as? MethodReference
+                    instruction.opcode == Opcode.INVOKE_VIRTUAL && instruction is FiveRegisterInstruction &&
+                        instruction.registerCount == 3 && target?.returnType == "V" &&
+                        target.parameterTypes.map { it.toString() }.getOrNull(1) == "Ljava/lang/Object;" &&
+                        target.parameterTypes.size == 2
+                } ?: return@forEach
+                val register = (code[put] as FiveRegisterInstruction).registerE
+                method.addInstructions(put, "const-string ${method.registerName(register)}, \"$value\"")
+                rewritten++
+            }
+        }
+    }
+    // Apps without the Places SDK have no such method. One that has it but changed shape would otherwise fail
+    // silently with REQUEST_DENIED on every place search.
+    if (holders.isNotEmpty() && rewritten < values.size) {
+        java.util.logging.Logger.getLogger("Loki").warning(
+            "GmsCore support: Places headers changed in this app version ($rewritten of ${values.size} rewritten); " +
+                "place search may be refused",
+        )
     }
 }
 

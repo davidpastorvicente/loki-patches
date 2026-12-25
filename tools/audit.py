@@ -70,12 +70,14 @@ def check_apps():
     """Each app in apps.json needs a docs page and an icon; the bundle description must name it."""
     manifest = read(os.path.join(ROOT, "apps.json"))
     data = json.loads(manifest)
-    # The bundle's own build file only: other .kts files have task descriptions too, and which one a directory walk
-    # reaches last differs between Windows and the Linux release runner.
-    description = ""
-    match = re.search(r'description\s*=\s*"([^"]+)"', read(os.path.join(ROOT, "patches", "build.gradle.kts")), re.S)
-    if match:
-        description = match.group(1)
+    # The bundle's own build file, and its patches.about block only: other .kts files, and a task in this one, have
+    # descriptions too, and which one a directory walk reaches last differs between Windows and the Linux runner.
+    bundle_config = "patches/build.gradle.kts"
+    build = read(os.path.join(ROOT, bundle_config))
+    match = re.search(r'\babout\s*\{.*?\bdescription\s*=\s*"([^"]+)"', build, re.S)
+    if not match:
+        fail("bundle description", bundle_config, "no description in patches.about")
+    description = match.group(1).lower() if match else ""
     for package, app in data["apps"].items():
         slug = app.get("slug")
         page = os.path.join(ROOT, "docs", "apps", f"{slug}.md")
@@ -84,8 +86,8 @@ def check_apps():
         icons = os.path.join(ROOT, "assets", "icons")
         if not any(os.path.exists(os.path.join(icons, f"{package}{ext}")) for ext in (".svg", ".png")):
             fail("apps.json", "apps.json", f"{package} has no icon in assets/icons")
-        if description and app["name"].lower() not in description.lower():
-            fail("bundle description", "patches/build.gradle.kts",
+        if description and app["name"].lower() not in description:
+            fail("bundle description", bundle_config,
                  f"the description Manager shows does not name {app['name']}")
 
 

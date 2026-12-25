@@ -1,6 +1,6 @@
 /*
  * Adapted from Akash-Sriram/morphe-google-photos (GPL-3.0), extensions/.../toolkit/DedupBreaker.java at v1.20.0.
- * Changes for Loki Patches: package and class name, this note. The container logic is unchanged.
+ * Loki Patches also handles JPEG MP indexes so adding a comment preserves auxiliary images.
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
@@ -12,6 +12,8 @@ import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.zip.CRC32;
@@ -34,6 +36,8 @@ public final class PhotosDedupBreaker {
             boolean tag(File file, String token) throws IOException {
                 long insertion = 2;
                 try (RandomAccessFile input = new RandomAccessFile(file, "rw")) {
+                    long mpfStart = -1;
+                    MpfPrimary mpf = null;
                     while (true) {
                         input.seek(insertion);
                         if (input.read() != 0xFF) return false;
@@ -45,14 +49,27 @@ public final class PhotosDedupBreaker {
                                 || (marker >= 0xD0 && marker <= 0xD7)) return false;
                         if (input.length() - input.getFilePointer() < 2) return false;
                         int length = input.readUnsignedShort();
-                        if (length < 2 || length - 2 > input.length() - input.getFilePointer()) return false;
+                        long end = input.getFilePointer() + length - 2;
+                        if (length < 2 || end > input.length()) return false;
                         if (marker < 0xE0 || marker > 0xEF) break;
-                        insertion = input.getFilePointer() + length - 2;
+                        if (marker == 0xE2 && length >= 6 && input.readInt() == 0x4d504600) { // MPF\0
+                            if (mpf != null) return false;
+                            mpfStart = insertion;
+                            mpf = MpfPrimary.read(input, end);
+                            if (mpf == null) return false;
+                        }
+                        insertion = end;
                     }
 
                     byte[] payload = token.getBytes(StandardCharsets.UTF_8);
                     int payloadLength = Math.min(payload.length, 65533);
                     int segmentLength = payloadLength + 4;
+                    if (mpf != null) {
+                        // Insert before the MP header, so its relative auxiliary-image offsets do not move.
+                        // A primary size measured from the first SOI still needs to grow.
+                        insertion = mpfStart;
+                        if (!mpf.grow(input, segmentLength)) return false;
+                    }
                     byte[] buffer = new byte[65536];
                     long length = input.length();
                     input.setLength(length + segmentLength);
@@ -302,9 +319,99 @@ public final class PhotosDedupBreaker {
         }
     }
 
+    /** CIPA MP Index: the first 16-byte MP entry describes the primary JPEG. */
+    private static final class MpfPrimary {
+        final long sizePosition;
+        final long size;
+        final ByteOrder order;
+
+        MpfPrimary(long sizePosition, long size, ByteOrder order) {
+            this.sizePosition = sizePosition;
+            this.size = size;
+            this.order = order;
+        }
+
+        static MpfPrimary read(RandomAccessFile file, long end) throws IOException {
+            long tiffStart = file.getFilePointer();
+            if (end - tiffStart < 10) return null;
+            byte[] data = new byte[(int) (end - tiffStart)];
+            file.readFully(data);
+            ByteBuffer tiff = ByteBuffer.wrap(data);
+            int marker = tiff.getShort(0);
+            if (marker == 0x4949) tiff.order(ByteOrder.LITTLE_ENDIAN);
+            else if (marker != 0x4d4d) return null;
+            if (tiff.getShort(2) != 42) return null;
+            int directory = tiff.getInt(4);
+            if (directory < 8 || directory > data.length - 2) return null;
+            int count = tiff.getShort(directory) & 0xffff;
+            if (count > (data.length - directory - 2) / 12) return null;
+            for (int i = 0; i < count; i++) {
+                int entry = directory + 2 + i * 12;
+                if ((tiff.getShort(entry) & 0xffff) != 0xb002) continue;
+                int bytes = tiff.getInt(entry + 4);
+                int mpEntries = tiff.getInt(entry + 8);
+                if (tiff.getShort(entry + 2) != 7 || bytes < 32 || bytes % 16 != 0
+                        || mpEntries < 8 || mpEntries > data.length - bytes || tiff.getInt(mpEntries + 8) != 0) return null;
+                long primarySize = tiff.getInt(mpEntries + 4) & 0xffff_ffffL;
+                long firstAuxiliary = tiffStart + (tiff.getInt(mpEntries + 24) & 0xffff_ffffL);
+                if (firstAuxiliary < end + 2 || firstAuxiliary > file.length() - 2) return null;
+                file.seek(firstAuxiliary);
+                if (file.readUnsignedShort() != 0xffd8) return null;
+                if (endsPrimary(file, primarySize, end, firstAuxiliary)) {
+                    return new MpfPrimary(tiffStart + mpEntries + 4, primarySize, tiff.order());
+                }
+                // Some Google exports count from the end of the MP header. Use the actual primary length from SOI.
+                if (endsPrimary(file, end + primarySize, end, firstAuxiliary)) {
+                    return new MpfPrimary(tiffStart + mpEntries + 4, end + primarySize, tiff.order());
+                }
+                return null;
+            }
+            return null;
+        }
+
+        private static boolean endsPrimary(RandomAccessFile file, long at, long headerEnd, long firstAuxiliary) throws IOException {
+            if (at < headerEnd + 2 || at > firstAuxiliary) return false;
+            file.seek(at - 2);
+            return file.readUnsignedShort() == 0xffd9;
+        }
+
+        boolean grow(RandomAccessFile file, int bytes) throws IOException {
+            if (size + bytes > 0xffff_ffffL) return false;
+            file.seek(sizePosition);
+            file.write(ByteBuffer.allocate(4).order(order).putInt((int) (size + bytes)).array());
+            return true;
+        }
+    }
+
     public static boolean tag(File file, String token) throws IOException {
         Container container = Container.detect(file);
         return container != null && container.tag(file, token);
+    }
+
+    /**
+     * Whether a JPEG has a CIPA MP Index (an Ultra HDR gain map, for example). Rewriting its EXIF would move the
+     * primary image without updating the index's primary size.
+     */
+    static boolean hasMultiPicture(File file) throws IOException {
+        if (Container.detect(file) != Container.JPEG) return false;
+        try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
+            long position = 2;
+            while (input.length() - position >= 4) {
+                input.seek(position);
+                if (input.read() != 0xFF) return false;
+                int marker;
+                do {
+                    marker = input.read();
+                } while (marker == 0xFF);
+                if (marker < 0xE0 || marker > 0xEF) return false;
+                int length = input.readUnsignedShort();
+                if (length < 2) return false;
+                long next = input.getFilePointer() + length - 2;
+                if (marker == 0xE2 && length >= 6 && input.readInt() == 0x4d504600) return true; // MPF\0
+                position = next;
+            }
+            return false;
+        }
     }
 
     /**
