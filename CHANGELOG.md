@@ -1,3 +1,14 @@
+## 3.11.0.1 (2026-12-25)
+
+### New Features
+- Includes upstream Loki Patches 3.11.0.
+- GmsCore support uses MicroG-RE 8.0 (app.morphe.android.gms), which installs next to MicroG-RE 7 and copies its accounts.
+
+### Fixes
+- **ChatGPT:** Notifications find MicroG-RE 8.0.
+
+**89 patches for 14 apps.** Full list in the [README](https://github.com/davidpastorvicente/loki-patches#apps).
+
 ## 3.11.0 (2026-12-24)
 
 ### New Features
@@ -16,6 +27,43 @@
 
 **89 patches for 14 apps.** Full list in the [README](https://github.com/lokesh-sparrow/loki-patches#apps).
 
+## 3.10.1.3 (2026-12-24)
+
+### New Features
+- **Google Photos:** Stopped videos can use Google's converted file, or accept Google's different length or resolution, after you confirm.
+
+### Fixes
+- **Google Photos:** A video may be one pixel short of the original's resolution.
+- **Google Photos:** The length check is skipped when the download is the original file.
+
+**87 patches for 14 apps.** Full list in the [README](https://github.com/davidpastorvicente/loki-patches#apps).
+
+## 3.10.1.2 (2026-12-23)
+
+### New Features
+- **Google Photos:** The picker has a Smallest sort, Tick first N, and filter counts that follow the other filters.
+
+### Fixes
+- **Google Photos:** A photo's free copy is named for the format its file is really in.
+
+**87 patches for 14 apps.** Full list in the [README](https://github.com/davidpastorvicente/loki-patches#apps).
+
+## 3.10.1.1 (2026-12-21)
+
+### New Features
+- Includes upstream Loki Patches 3.10.1.
+
+### Fixes
+- **Google Photos:** Charged items that are only in Google Photos are downloaded by their real Google id.
+- **Google Photos:** Pins just outside a place's area get that place's name, and rejected location edits are reported.
+- **Google Photos:** The move waits for a synced location before stopping on a pin Photos cannot name.
+
+### Improvements
+- **Google Photos:** Says why an item stopped when Photos does not start its upload, and what happened to the photo when old phone files go to Trash.
+- **Google Photos:** The docs explain which location fixes Retry stopped accepts.
+
+**87 patches for 14 apps.** Full list in the [README](https://github.com/davidpastorvicente/loki-patches#apps).
+
 ## 3.10.1 (2026-12-17)
 
 ### Fixes
@@ -23,6 +71,50 @@
 - Sign in with Google works through MicroG-RE on Android 14 and newer (#29).
 
 **87 patches for 14 apps.** Full list in the [README](https://github.com/lokesh-sparrow/loki-patches#apps).
+
+## 3.10.0.2 (2026-12-21)
+
+### New Features
+- **Google Photos:** Free copies get the original's location back.
+- **Google Photos:** Downloads are checked to be complete, and videos to not be converted.
+- **Google Photos:** Clear done keeps only stopped items in the move list.
+- **Google Photos:** The Make photos free picker has a file type filter.
+- **Google Photos:** Place search in Edit location works, as Google Places sees the original app.
+
+### Fixes
+- **Google Photos:** Shared albums get no duplicate contributions and only list items you added to them.
+- **Google Photos:** Cloud videos such as .mov keep their extension.
+- **Google Photos:** JPEGs with a gain map keep their EXIF unchanged.
+- **Google Photos:** Both partner sharing collections are treated as non-albums.
+- **Google Photos:** An item whose original cannot be found stops instead of finishing.
+- **Google Photos:** Only your own description is read.
+- **Google Photos:** Same-named albums are numbered the same way in the chip and the dialog.
+
+### Improvements
+- **Google Photos:** Originals are requested as PNG before falling back to JPEG.
+- **Google Photos:** The move stays paused until you continue, and retry, clear and restart are safer.
+- **Google Photos:** Capture dates in the picker and the CSV show without a time zone shift.
+
+**87 patches for 14 apps.** Full list in the [README](https://github.com/davidpastorvicente/loki-patches#apps).
+
+## 3.10.0.1 (2026-12-20)
+
+### New Features
+- **Google Photos:** Make photos free keeps each original until its free copy is verified.
+- **Google Photos:** Free copies keep the capture time and time zone, the original file name and the description.
+- **Google Photos:** HEIC photos and Live Photos are downloaded in their original format; a JPEG still is used only when Photos cannot provide HEIF.
+- **Google Photos:** The picker has album filters that include or exclude, and a CSV export.
+- **Google Photos:** Backup status shows during transfers, and the cloud location is verified before an original goes to Trash.
+
+### Fixes
+- **Google Photos:** Capture dates and time zones are corrected on free copies.
+- **Google Photos:** Exported JPEG stills are told apart without changing Ultra HDR.
+
+### Improvements
+- **Google Photos:** Each upload starts right away while the next copies are prepared.
+- **Google Photos:** Empty staging folders are removed after transfers, and the completion message is shorter.
+
+**87 patches for 14 apps.** Full list in the [README](https://github.com/davidpastorvicente/loki-patches#apps).
 
 ## 3.10.0 (2026-12-15)
 
