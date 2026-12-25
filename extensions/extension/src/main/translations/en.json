@@ -184,15 +184,15 @@
   "Hide the More tab": "Hide the More tab",
   "Takes More out of the bottom bar, instead of a page that often shows \"Something went wrong\". Restart LinkedIn after changing it.": "Takes More out of the bottom bar, instead of a page that often shows \"Something went wrong\". Restart LinkedIn after changing it.",
   "Doesn't send the analytics events of profile pages, so your visits aren't listed in other people's viewers. Experimental.": "Visit profiles without telling LinkedIn, while you still see who viewed yours. Experimental.",
-  "This app needs microG RE 8.0 or newer, which installs next to the old one and copies its accounts. Opening its download page.": "This app needs microG RE 8.0 or newer, which installs next to the old one and copies its accounts. Opening its download page.",
-  "microG RE is not installed. Opening its download page.": "microG RE is not installed. Opening its download page.",
-  "microG RE is too old. Opening its download page to update it.": "microG RE is too old. Opening its download page to update it.",
-  "microG RE is limited by battery optimization, so Google sign-in may fail. Allow it to run in the background.": "microG RE is limited by battery optimization, so Google sign-in may fail. Allow it to run in the background.",
-  "microG RE is not running in the background, so Google sign-in may fail. Your phone may stop it; the website explains how to allow it.": "microG RE is not running in the background, so Google sign-in may fail. Your phone may stop it; the website explains how to allow it.",
+  "This app needs MicroG 8.0 or newer, which installs next to the old one and copies its accounts. Opening its download page.": "This app needs MicroG 8.0 or newer, which installs next to the old one and copies its accounts. Opening its download page.",
+  "MicroG is not installed. Opening its download page.": "MicroG is not installed. Opening its download page.",
+  "MicroG is too old. Opening its download page to update it.": "MicroG is too old. Opening its download page to update it.",
+  "MicroG is limited by battery optimization, so Google sign-in may fail. Allow it to run in the background.": "MicroG is limited by battery optimization, so Google sign-in may fail. Allow it to run in the background.",
+  "MicroG is not running in the background, so Google sign-in may fail. Your phone may stop it; the website explains how to allow it.": "MicroG is not running in the background, so Google sign-in may fail. Your phone may stop it; the website explains how to allow it.",
   "Open settings": "Open settings",
   "Open website": "Open website",
   "Not now": "Not now",
   "Don't remind me": "Don't remind me",
-  "microG RE battery reminder": "microG RE battery reminder",
-  "Reminds you when Android limits microG RE in the background. Notifications and Google sign-in go through microG RE, so they can arrive late or fail while it is limited.": "Reminds you when Android limits microG RE in the background. Notifications and Google sign-in go through microG RE, so they can arrive late or fail while it is limited."
+  "MicroG battery reminder": "MicroG battery reminder",
+  "Reminds you when Android limits MicroG in the background. Notifications and Google sign-in go through MicroG, so they can arrive late or fail while it is limited.": "Reminds you when Android limits MicroG in the background. Notifications and Google sign-in go through MicroG, so they can arrive late or fail while it is limited."
 }

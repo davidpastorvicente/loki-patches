@@ -16,7 +16,7 @@
 | 🚫 **No ads** | Call history, after-call screen, search results and the rest of the app (its own patch, works without premium) |
 | 📵 **No after-call screen** | The screen Truecaller shows when a call ends is skipped, missed calls included, with a switch in the Loki Patches menu |
 | 🕵️ **Anonymous viewing and search** | Opening a profile or searching a number does not tell the other person, with switches in Loki Patches › Privacy |
-| ☁️ **Google sign-in, Drive backup and notifications** | Through MicroG-RE (optional patch) |
+| ☁️ **Google sign-in, Drive backup and notifications** | Through MicroG (optional patch) |
 
 ## How-to
 
@@ -30,10 +30,10 @@ Loki Patches → **Calls** → **Hide after-call screen**. It applies from the n
 
 ### Sign in with Google and back up to Drive
 
-1. Install [MicroG-RE](https://github.com/MorpheApp/microg-RE) 8.0 or newer and sign in to your Google account in it.
-2. In Morphe Manager, tick **GmsCore support (Truecaller)** when you patch Truecaller.
+1. Install [MicroG](https://github.com/MorpheApp/MicroG-RE) 8.0 or newer and sign in to your Google account in it.
+2. In Morphe Manager, tick **MicroG support (Truecaller)** when you patch Truecaller.
 3. Use **Continue with Google** in Truecaller as usual.
-4. Turn on backup in Truecaller's settings; it is saved to your Google Drive through MicroG-RE.
+4. Turn on backup in Truecaller's settings; it is saved to your Google Drive through MicroG.
 
 ## FAQ
 
@@ -50,7 +50,7 @@ numbers, fraud insurance) open but stay empty, because their data is not in the 
 | 💊&nbsp;Patch | 📜&nbsp;Description | ⚙️&nbsp;Options |
 |---|---|---|
 | **Enable premium features (Truecaller)** | Turns on the premium features the app decides on the phone, plus switches to hide the after-call screen and to view profiles and search privately. |  |
-| **GmsCore support (Truecaller)** | Google sign-in, Drive backup and notifications work through MicroG-RE instead of Google Play services. MicroG-RE must be installed and signed in. |  |
+| **MicroG support (Truecaller)** | Google sign-in, Drive backup and notifications work through MicroG instead of Google Play services. MicroG must be installed and signed in. |  |
 | **Hide ads (Truecaller)** | Removes ads from the call history, the after-call screen, search results and the rest of the app. |  |
 | **Hide bottom bar tabs (Truecaller)** | Removes Premium, Assistant, Scam feed, Family and Invite from the bottom bar and can keep the You tab. Switches in Loki Patches > Tabs. |  |
 | **Plain caller announcement (Truecaller)** | Announce caller ID says "Incoming call from <name>" without "identified by Truecaller". |  |

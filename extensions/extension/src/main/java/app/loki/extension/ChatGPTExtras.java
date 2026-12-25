@@ -573,7 +573,7 @@ public final class ChatGPTExtras {
         }
     }
 
-    /** Play services (MicroG-RE) as installed, or an empty entry with version 0 when it is not. */
+    /** Play services (MicroG) as installed, or an empty entry with version 0 when it is not. */
     public static android.content.pm.PackageInfo gmsInfo(android.content.pm.PackageManager manager, String name, int flags) {
         try {
             return manager.getPackageInfo(name, flags);

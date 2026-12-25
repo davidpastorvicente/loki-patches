@@ -129,8 +129,8 @@ The home screen shortcut appears once the app has been opened at least once, and
 Use the entry inside the app (see [Apps](#apps)), or turn on **General → Show in the app drawer**.
 
 **I can't sign in with Google.**
-Google checks the app's signature. Tick the app's **GmsCore support** patch and install
-[MicroG-RE](https://github.com/MorpheApp/microg-RE) 8.0 or newer, signed in to your Google account. MicroG-RE 7
+Google checks the app's signature. Tick the app's **MicroG support** patch and install
+[MicroG](https://github.com/MorpheApp/MicroG-RE) 8.0 or newer, signed in to your Google account. MicroG 7
 and older is not used any more; 8.0 installs next to it and copies its accounts.
 
 **The patched app was replaced by a Play Store update.**

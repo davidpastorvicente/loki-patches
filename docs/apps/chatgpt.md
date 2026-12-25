@@ -46,7 +46,7 @@
 | **Copy answers as plain text (ChatGPT)** | Copying an answer gives clean text: no ** stars, # headings or [link](...) marks. Code is kept as is. |  |
 | **Disable Play Store updates (ChatGPT)** | Raises the version code so the Play Store never offers to update the patched app. ChatGPT still sees its real version. |  |
 | **Export chats as Markdown (ChatGPT)** | Adds Export as Markdown to every chat's ⋮ menu: the chat is saved as a .md file in Downloads/ChatGPT, ready to share. |  |
-| **GmsCore support (ChatGPT)** | Notifications through MicroG-RE (installed and signed in) instead of Google Play services. Google sign-in can't work in patched ChatGPT; use email. |  |
+| **MicroG support (ChatGPT)** | Notifications through MicroG (installed and signed in) instead of Google Play services. Google sign-in can't work in patched ChatGPT; use email. |  |
 | **Hide ads (ChatGPT)** | Hides the sponsored cards ChatGPT shows below answers and in search on the Free and Go plans. Answers, chats and images are not changed. |  |
 | **Hide follow-up suggestions (ChatGPT)** | Hides the suggested next questions under answers and the floating follow-up button. |  |
 | **Hide upgrade prompts (ChatGPT)** | Hides the Try Plus and free-trial pop-ups, the upgrade banners and invite prompts. Your plan does not change. |  |

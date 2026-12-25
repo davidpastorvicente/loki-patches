@@ -31,7 +31,7 @@
 | 📖 **Expand posts** | Long posts open already expanded, with no "…more" to tap (off by default, turn it on in Loki Patches → Feed) |
 | 🗂️ **More page rows** | Hide Puzzle games, Dashboard, Groups, Events or Newsletters one by one, instead of the whole More tab (all off by default) |
 | 🧭 **Hide bottom tabs** | Take My Network, Jobs and More out of the bottom bar (More hidden by default) |
-| 🔑 **Google sign-in** | "Continue with Google" through MicroG-RE |
+| 🔑 **Google sign-in** | "Continue with Google" through MicroG |
 
 ## How-to
 
@@ -41,8 +41,8 @@ Open it from the **Me** panel (tap your profile photo), or long press the Linked
 
 ### Sign in with Google
 
-1. Install [MicroG-RE](https://github.com/MorpheApp/microg-RE) 8.0 or newer and sign in to your Google account in it.
-2. In Morphe Manager, tick **GmsCore support (LinkedIn)** when you patch LinkedIn.
+1. Install [MicroG](https://github.com/MorpheApp/MicroG-RE) 8.0 or newer and sign in to your Google account in it.
+2. In Morphe Manager, tick **MicroG support (LinkedIn)** when you patch LinkedIn.
 3. Use **Continue with Google** in LinkedIn as usual.
 
 ### Copy text
@@ -82,8 +82,8 @@ report it.
 
 **I signed up with Google and can't sign in.**
 Signing in with your e-mail and password always works. If you have no password, set one on
-[linkedin.com](https://www.linkedin.com/checkpoint/rp/request-password-reset) first, or use **GmsCore support (LinkedIn)** with
-MicroG-RE.
+[linkedin.com](https://www.linkedin.com/checkpoint/rp/request-password-reset) first, or use **MicroG support (LinkedIn)** with
+MicroG.
 
 **Material You or AMOLED black doesn't change some screens.**
 The colors are read when the app is patched, and a few older screens in LinkedIn keep the ones they were built with.
@@ -103,7 +103,7 @@ The colors are read when the app is patched, and a few older screens in LinkedIn
 | **Download media** | Puts a download button in the full screen photo, video and document viewer; documents (PDFs and carousels) are saved as a single PDF. |  |
 | **Expand posts** | Adds a switch (off by default) that opens long posts already expanded. |  |
 | **Feed filters** | Adds filters, off until turned on: focus mode, celebrations, job cards, reposts, "Recommended for you", videos, games and more. |  |
-| **GmsCore support (LinkedIn)** | Continue with Google and notifications work through MicroG-RE instead of Google Play services. MicroG-RE must be installed and signed in. |  |
+| **MicroG support (LinkedIn)** | Continue with Google and notifications work through MicroG instead of Google Play services. MicroG must be installed and signed in. |  |
 | **Hide ads** | Removes sponsored (promoted) posts from the feed. |  |
 | **Hide bottom tabs** | Adds switches to take My Network, Jobs and More out of the bottom bar (More is hidden by default). |  |
 | **Hide Premium upsells** | Drops the Premium and AI upsell cards and banners, on profiles and in the Me panel too. |  |

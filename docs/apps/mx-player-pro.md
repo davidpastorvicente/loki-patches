@@ -14,7 +14,7 @@
 |---|---|
 | 💎 **Pro, licensed** | The Google Play licence check is skipped, so a patched copy never locks itself |
 | 🎞️ **All codecs** | AC3, E-AC3, DTS, DTS-HD, TrueHD and MLP audio play: the custom codec 1.87.0 is fetched while patching, checked, and written into the app in place of MX's stripped decoder |
-| 🔑 **Google Drive sign-in** | Through MicroG-RE (optional patch) |
+| 🔑 **Google Drive sign-in** | Through MicroG (optional patch) |
 
 ## How-to
 
@@ -71,6 +71,6 @@ No. The patches target MX Player Pro (`com.mxtech.videoplayer.pro`).
 | 💊&nbsp;Patch | 📜&nbsp;Description | ⚙️&nbsp;Options |
 |---|---|---|
 | **All codecs** | Adds AC3, E-AC3, DTS, DTS-HD, TrueHD and MLP audio. The codec (MX_FFmpeg 1.87.0) is downloaded and checked while patching. | • Codec file |
-| **GmsCore support (MX Player Pro)** | Google sign-in and Google Drive work through MicroG-RE instead of Google Play services. MicroG-RE must be installed and signed in. |  |
+| **MicroG support (MX Player Pro)** | Google sign-in and Google Drive work through MicroG instead of Google Play services. MicroG must be installed and signed in. |  |
 | **Skip license check** | MX Player Pro locks itself when Google Play cannot confirm the purchase, as with any patched copy. The check is skipped. |  |
 <!-- PATCHES_END -->

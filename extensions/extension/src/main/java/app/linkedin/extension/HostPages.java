@@ -504,9 +504,9 @@ final class HostPages {
     private static SettingsActivity.Page signIn(boolean truecaller) {
         SettingsActivity.Page page = new SettingsActivity.Page(truecaller ? "Sign-in & backup" : "Sign-in",
                 IconDrawable.KEY);
-        page.info("Google sign-in", () -> "Through MicroG-RE");
-        if (truecaller) page.info("Google Drive backup", () -> "Through MicroG-RE");
-        page.info("How to use it", () -> "Install MicroG-RE, add your Google account there, then sign in here.");
+        page.info("Google sign-in", () -> "Through MicroG");
+        if (truecaller) page.info("Google Drive backup", () -> "Through MicroG");
+        page.info("How to use it", () -> "Install MicroG, add your Google account there, then sign in here.");
         return page;
     }
 

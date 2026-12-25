@@ -61,7 +61,7 @@ final class PatchBlurbs {
                 return "Tightens the feed by removing the grey gaps and lines between posts.";
             case "Material You":
                 return "Uses your wallpaper colours instead of LinkedIn blue.";
-            case "GmsCore support":
+            case "MicroG support":
                 return "Lets the app sign in and work without Google Play services.";
             case "Enable premium features (Splitwise)":
                 return "Unlocks Splitwise Pro features.";
@@ -69,7 +69,7 @@ final class PatchBlurbs {
                 return "Hides the Pro offers and banners.";
             case "AMOLED black (Splitwise)":
                 return "Pure black background in dark mode.";
-            case "GmsCore support (Splitwise)":
+            case "MicroG support (Splitwise)":
                 return "Lets the app sign in and work without Google Play services.";
             case "Enable premium features (Truecaller)":
                 return "Unlocks Truecaller Premium features.";
@@ -79,19 +79,19 @@ final class PatchBlurbs {
                 return "Stops the screen that pops up after a call.";
             case "Anonymous search":
                 return "Search numbers without leaving a trace.";
-            case "GmsCore support (Truecaller)":
+            case "MicroG support (Truecaller)":
                 return "Lets the app sign in and work without Google Play services.";
             case "Unlimited backup (Pixel XL)":
                 return "Backs up photos at original quality, as a Pixel XL would.";
             case "Only real camera photos count as Camera":
                 return "Keeps downloads and screenshots out of your Camera folder.";
-            case "GmsCore support (Google Photos)":
+            case "MicroG support (Google Photos)":
                 return "Lets the app sign in and work without Google Play services.";
             case "All codecs":
                 return "Plays every video and audio format.";
             case "Skip license check":
                 return "Skips the check that the Pro app was bought.";
-            case "GmsCore support (MX Player Pro)":
+            case "MicroG support (MX Player Pro)":
                 return "Lets the app sign in and work without Google Play services.";
             case "Remove ads (1DM)":
                 return "Removes ads from 1DM.";
@@ -107,8 +107,8 @@ final class PatchBlurbs {
                 return "New chats start as temporary: not saved to history, not used for training.";
             case "Copy answers as plain text (ChatGPT)":
                 return "Copied answers come without ** stars, # headings or link marks. Code is kept as is.";
-            case "GmsCore support (ChatGPT)":
-                return "Google sign-in and notifications through MicroG-RE instead of Google Play services.";
+            case "MicroG support (ChatGPT)":
+                return "Google sign-in and notifications through MicroG instead of Google Play services.";
             case "Export chats as Markdown (ChatGPT)":
                 return "Export as Markdown in every chat's ⋮ menu saves the chat as a .md file in Downloads.";
             case "Open links in your browser (ChatGPT)":
@@ -151,7 +151,7 @@ final class PatchBlurbs {
                 return "Removes ads from the app.";
             case "Declutter":
                 return "Removes extra buttons and prompts to keep the screens clean.";
-            case "GmsCore support (Doc Scanner)":
+            case "MicroG support (Doc Scanner)":
                 return "Lets the app sign in and work without Google Play services.";
             case "Allow clone":
                 return "Lets you install a second copy of the app.";

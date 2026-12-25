@@ -56,7 +56,7 @@ public final class MenuInfo {
             rows.add(new String[]{"Hide Pro ads and upsells", flag(flags, "app.loki.menu.proads")});
             rows.add(new String[]{"AMOLED black (Splitwise)", flag(flags, "app.loki.menu.amoled")});
             rows.add(new String[]{"Material You (Splitwise)", flag(flags, "app.loki.menu.materialyou")});
-            rows.add(new String[]{"GmsCore support (Splitwise)", flag(flags, "app.loki.menu.gmscore")});
+            rows.add(new String[]{"MicroG support (Splitwise)", flag(flags, "app.loki.menu.gmscore")});
         } else if (pkg.startsWith("com.truecaller")) {
             rows.add(new String[]{"Enable premium features (Truecaller)", flag(flags, "app.loki.menu.premium")});
             rows.add(new String[]{"Hide ads (Truecaller)", flag(flags, "app.loki.menu.hideads")});
@@ -65,7 +65,7 @@ public final class MenuInfo {
             rows.add(new String[]{"Anonymous search", flag(flags, "app.loki.menu.anonsearch")});
             rows.add(new String[]{"Hide bottom bar tabs (Truecaller)", flag(flags, "app.loki.menu.tctabs")});
             rows.add(new String[]{"Plain caller announcement (Truecaller)", flag(flags, "app.loki.menu.plainannounce")});
-            rows.add(new String[]{"GmsCore support (Truecaller)", flag(flags, "app.loki.menu.gmscore")});
+            rows.add(new String[]{"MicroG support (Truecaller)", flag(flags, "app.loki.menu.gmscore")});
         } else if (pkg.startsWith("com.cricbuzz")) {
             rows.add(new String[]{"Hide ads (Cricbuzz)", flag(flags, "app.loki.menu.hideads")});
         } else if (pkg.startsWith("com.google.android.apps.photos")) {
@@ -75,11 +75,11 @@ public final class MenuInfo {
             rows.add(new String[]{"Storage audit (Google Photos)", flag(flags, "app.loki.menu.storageaudit")});
             rows.add(new String[]{"Clean shares (Google Photos)", flag(flags, "app.loki.menu.cleanshare")});
             rows.add(new String[]{"Removable storage (Google Photos)", flag(flags, "app.loki.menu.removable")});
-            rows.add(new String[]{"GmsCore support (Google Photos)", flag(flags, "app.loki.menu.gmscore")});
+            rows.add(new String[]{"MicroG support (Google Photos)", flag(flags, "app.loki.menu.gmscore")});
         } else if (pkg.startsWith("com.mxtech.videoplayer")) {
             rows.add(new String[]{"All codecs", flag(flags, "app.loki.menu.codec")});
             rows.add(new String[]{"Skip license check", flag(flags, "app.loki.menu.license")});
-            rows.add(new String[]{"GmsCore support (MX Player Pro)", flag(flags, "app.loki.menu.gmscore")});
+            rows.add(new String[]{"MicroG support (MX Player Pro)", flag(flags, "app.loki.menu.gmscore")});
         } else if (pkg.startsWith("idm.internet.download.manager")) {
             rows.add(new String[]{"Remove ads (1DM)", flag(flags, "app.loki.menu.hideads")});
             rows.add(new String[]{"Remove 1DM+ promotions", flag(flags, "app.loki.menu.promos")});
@@ -93,7 +93,7 @@ public final class MenuInfo {
             rows.add(new String[]{"Copy answers as plain text (ChatGPT)", flag(flags, "app.loki.menu.plaincopy")});
             rows.add(new String[]{"Open links in your browser (ChatGPT)", flag(flags, "app.loki.menu.extbrowser")});
             rows.add(new String[]{"Export chats as Markdown (ChatGPT)", flag(flags, "app.loki.menu.mdexport")});
-            rows.add(new String[]{"GmsCore support (ChatGPT)", flag(flags, "app.loki.menu.gmscore")});
+            rows.add(new String[]{"MicroG support (ChatGPT)", flag(flags, "app.loki.menu.gmscore")});
             rows.add(new String[]{"Remove screenshot detection (ChatGPT)", flag(flags, "app.loki.menu.noscreenshot")});
             rows.add(new String[]{"Disable Play Store updates (ChatGPT)", flag(flags, "app.loki.menu.noplayupdates")});
         } else if (pkg.startsWith("com.google.android.inputmethod.latin")) {
@@ -126,7 +126,7 @@ public final class MenuInfo {
             rows.add(new String[]{"Enable premium features (Doc Scanner)", flag(flags, "app.loki.menu.premium")});
             rows.add(new String[]{"Hide ads (Doc Scanner)", flag(flags, "app.loki.menu.hideads")});
             rows.add(new String[]{"Declutter", flag(flags, "app.loki.menu.declutter")});
-            rows.add(new String[]{"GmsCore support (Doc Scanner)", flag(flags, "app.loki.menu.gmscore")});
+            rows.add(new String[]{"MicroG support (Doc Scanner)", flag(flags, "app.loki.menu.gmscore")});
             rows.add(new String[]{"Allow clone", flag(flags, "app.loki.menu.allowclone")});
         }
         // The universal patches run on every app, so their rows are appended here instead of being retyped per

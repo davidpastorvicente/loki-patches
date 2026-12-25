@@ -498,9 +498,9 @@ public class SettingsActivity extends Activity {
             });
         }
         if (linkedIn && Settings.isGmsCoreSupportIncluded()) {
-            page.sw(Settings.GMS_CORE_BATTERY_REMINDER, true, "microG RE battery reminder",
-                    "Reminds you when Android limits microG RE in the background. Notifications and Google sign-in "
-                            + "go through microG RE, so they can arrive late or fail while it is limited.");
+            page.sw(Settings.GMS_CORE_BATTERY_REMINDER, true, "MicroG battery reminder",
+                    "Reminds you when Android limits MicroG in the background. Notifications and Google sign-in "
+                            + "go through MicroG, so they can arrive late or fail while it is limited.");
             page.rows.get(page.rows.size() - 1).restart = false;
         }
         if (linkedIn) {
@@ -643,7 +643,7 @@ public class SettingsActivity extends Activity {
                 entry("Block tracking", Settings.isBlockTrackingIncluded()),
                 entry("Remove gaps and dividers", Settings.isRemoveGapsAndDividersIncluded()),
                 entry("Material You", Settings.isMaterialYouIncluded()),
-                entry("GmsCore support", Settings.isGmsCoreSupportIncluded()),
+                entry("MicroG support", Settings.isGmsCoreSupportIncluded()),
         };
     }
 

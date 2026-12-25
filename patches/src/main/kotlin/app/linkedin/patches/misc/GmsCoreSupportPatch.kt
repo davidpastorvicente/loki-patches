@@ -572,9 +572,9 @@ private val gmsCoreSupportResourcePatch = resourcePatch {
 
 @Suppress("unused")
 val gmsCoreSupportPatch = bytecodePatch(
-    name = "GmsCore support (LinkedIn)",
-    description = "Continue with Google and notifications work through MicroG-RE instead of Google Play services. " +
-        "MicroG-RE must be installed and signed in.",
+    name = "MicroG support (LinkedIn)",
+    description = "Continue with Google and notifications work through MicroG instead of Google Play services. " +
+        "MicroG must be installed and signed in.",
     default = false
 ) {
     category("Privacy")

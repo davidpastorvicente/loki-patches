@@ -16,7 +16,7 @@
 | 🚫 **No ads** | Banners, full-screen and rewarded ads (its own patch, works without the full version) |
 | 🧹 **Declutter** | The home-screen promo banner, and the cross-promotion and cloud-login cards after saving, are removed |
 | 👯 **Allow clone** | Runs next to the original app when you also tick **Change package name** |
-| 🔑 **Google sign-in** | Cloud sign-in, Google Drive and notifications through MicroG-RE (optional patch) |
+| 🔑 **Google sign-in** | Cloud sign-in, Google Drive and notifications through MicroG (optional patch) |
 
 ## How-to
 
@@ -31,8 +31,8 @@ clone, the app notices the new name and closes itself at start-up.
 
 ### Sign in with Google
 
-1. Install [MicroG-RE](https://github.com/MorpheApp/microg-RE) 8.0 or newer and sign in to your Google account in it.
-2. In Morphe Manager, tick **GmsCore support (Doc Scanner)** when you patch Doc Scanner.
+1. Install [MicroG](https://github.com/MorpheApp/MicroG-RE) 8.0 or newer and sign in to your Google account in it.
+2. In Morphe Manager, tick **MicroG support (Doc Scanner)** when you patch Doc Scanner.
 3. Use **Continue with Google** in Doc Scanner as usual.
 
 ## FAQ
@@ -41,7 +41,7 @@ clone, the app notices the new name and closes itself at start-up.
 The **APKM** bundle from APKMirror, version 6.9.9.
 
 **Text recognition (OCR) fails with "Download failed".**
-Doc Scanner downloads its OCR engine from Google Play services. MicroG-RE can't provide it, so OCR needs real Play
+Doc Scanner downloads its OCR engine from Google Play services. MicroG can't provide it, so OCR needs real Play
 services on the phone; scanning and everything else work without it.
 
 ## Patches
@@ -52,6 +52,6 @@ services on the phone; scanning and everything else work without it.
 | **Allow clone** | Lets the app run under a package name changed by Change package name; otherwise it shuts itself down. |  |
 | **Declutter** | Removes the promo banner on the home screen and the cross-promotion and cloud-login cards on the save-success screen. |  |
 | **Enable premium features (Doc Scanner)** | Turns on the paid features: unlimited scans, cloud upload, OCR, PDF passwords, compression, signatures and themes. |  |
-| **GmsCore support (Doc Scanner)** | Google sign-in, Drive and notifications work through MicroG-RE instead of Google Play services. MicroG-RE must be installed and signed in. |  |
+| **MicroG support (Doc Scanner)** | Google sign-in, Drive and notifications work through MicroG instead of Google Play services. MicroG must be installed and signed in. |  |
 | **Hide ads (Doc Scanner)** | Removes Doc Scanner's ads (Google AdMob and ironSource): banners, full-screen ads and rewarded ads. Works on its own, with or without premium. |  |
 <!-- PATCHES_END -->

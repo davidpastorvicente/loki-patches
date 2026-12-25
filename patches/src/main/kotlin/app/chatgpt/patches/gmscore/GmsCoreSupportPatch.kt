@@ -30,7 +30,7 @@ private fun Method.loads(string: String) = implementation?.instructions?.any {
 
 private const val PLAY_SERVICES_PROVIDER = "Landroidx/credentials/playservices/CredentialProviderPlayServicesImpl;"
 
-/** Play services under its own name or MicroG-RE's: the shared rename may run before or after this patch. */
+/** Play services under its own name or MicroG's: the shared rename may run before or after this patch. */
 private val GMS_PACKAGES = setOf("com.google.android.gms", "app.morphe.android.gms")
 
 private fun Method.readsPlayServicesProvider() = implementation?.instructions?.any {
@@ -51,8 +51,8 @@ private fun Method.gmsVersionReads(): List<Int> {
 
 @Suppress("unused")
 val gmsCoreSupportPatch = appGmsCoreSupportPatch(
-    name = "GmsCore support (ChatGPT)",
-    description = "Notifications through MicroG-RE (installed and signed in) instead of Google Play services. " +
+    name = "MicroG support (ChatGPT)",
+    description = "Notifications through MicroG (installed and signed in) instead of Google Play services. " +
         "Google sign-in can't work in patched ChatGPT; use email.",
     compatibility = COMPATIBILITY_CHATGPT,
     category = "Privacy",
@@ -60,7 +60,7 @@ val gmsCoreSupportPatch = appGmsCoreSupportPatch(
     // "Continue with Google" goes through the androidx credentials library. On Android 14 and newer that library
     // hands the request to Android's own Credential Manager, which asks the real Google Play services directly:
     // the package rename never sees it, so Google's own sheet opens and fails for a re-signed app. On Android 13
-    // and older the library uses its Play services provider, which the rename sends to MicroG-RE. Make every
+    // and older the library uses its Play services provider, which the rename sends to MicroG. Make every
     // Android version take that older route.
     var patched = 0
     classDefForEach { def ->
@@ -88,7 +88,7 @@ val gmsCoreSupportPatch = appGmsCoreSupportPatch(
     // That provider's identity-credentials service is renamed by the shared GmsCore patch for every app.
 
     // The older route reads the Play services version without expecting it to be missing, and ChatGPT 1.2026.349 asks
-    // for a saved login as soon as it opens: without MicroG-RE that closed the app. A missing one now reads as version 0,
+    // for a saved login as soon as it opens: without MicroG that closed the app. A missing one now reads as version 0,
     // so the request fails the normal way and the login screen stays.
     var guarded = 0
     classDefForEach { def ->

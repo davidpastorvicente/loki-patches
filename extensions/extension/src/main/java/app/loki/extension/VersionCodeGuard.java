@@ -13,7 +13,7 @@ import android.os.Build;
  * the Play Store never sees a newer build to offer. The app's own code still reads its versionCode (build checks,
  * request headers, "update required" screens); every such read is routed here and gets the real number back.
  *
- * Only the raised value is replaced: a versionCode read from any other package (Play services, MicroG-RE) passes
+ * Only the raised value is replaced: a versionCode read from any other package (Play services, MicroG) passes
  * through unchanged.
  */
 @SuppressWarnings("unused")

@@ -142,6 +142,6 @@
   "AMOLED black": "ดำ AMOLED",
   "Real black instead of dark grey in dark mode. AMOLED screens switch black pixels off, which saves battery. Restart LinkedIn to apply.": "ใช้สีดำแท้แทนสีเทาเข้มในโหมดมืด หน้าจอ AMOLED จะปิดพิกเซลสีดำ จึงช่วยประหยัดแบตเตอรี่ รีสตาร์ท LinkedIn เพื่อให้มีผล",
   "Don't remind me": "ไม่ต้องเตือนอีก",
-  "microG RE battery reminder": "การเตือนแบตเตอรี่ของ microG RE",
-  "Reminds you when Android limits microG RE in the background. Notifications and Google sign-in go through microG RE, so they can arrive late or fail while it is limited.": "เตือนเมื่อ Android จำกัดการทำงานเบื้องหลังของ microG RE การแจ้งเตือนและการลงชื่อเข้าใช้ด้วย Google ผ่าน microG RE จึงอาจมาช้าหรือล้มเหลวขณะถูกจำกัด"
+  "MicroG battery reminder": "การเตือนแบตเตอรี่ของ MicroG",
+  "Reminds you when Android limits MicroG in the background. Notifications and Google sign-in go through MicroG, so they can arrive late or fail while it is limited.": "เตือนเมื่อ Android จำกัดการทำงานเบื้องหลังของ MicroG การแจ้งเตือนและการลงชื่อเข้าใช้ด้วย Google ผ่าน MicroG จึงอาจมาช้าหรือล้มเหลวขณะถูกจำกัด"
 }

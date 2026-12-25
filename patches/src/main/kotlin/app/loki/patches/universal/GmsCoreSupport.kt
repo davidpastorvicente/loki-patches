@@ -565,10 +565,10 @@ private val gmsCoreSupportResourcePatch = resourcePatch {
 }
 
 /**
- * GmsCore support for one app, built the same way for every app that signs in with Google: Google sign-in and Drive
- * go to MicroG-RE instead of Google Play services, ML Kit stays on real Play services, and (when the app uses it)
+ * MicroG support for one app, built the same way for every app that signs in with Google: Google sign-in and Drive
+ * go to MicroG instead of Google Play services, ML Kit stays on real Play services, and (when the app uses it)
  * Firebase push is registered with the app's original certificate so notifications arrive on a re-signed build.
- * Each app declares its own patch with this, named "GmsCore support (<App>)". LinkedIn and Truecaller keep their own
+ * Each app declares its own patch with this, named "MicroG support (<App>)". LinkedIn and Truecaller keep their own
  * copies, which carry extra app-specific steps.
  */
 internal fun appGmsCoreSupportPatch(
@@ -898,7 +898,7 @@ private fun BytecodePatchContext.spoofPlacesIdentity(packageName: String, sha1: 
     // silently with REQUEST_DENIED on every place search.
     if (holders.isNotEmpty() && rewritten < values.size) {
         java.util.logging.Logger.getLogger("Loki").warning(
-            "GmsCore support: Places headers changed in this app version ($rewritten of ${values.size} rewritten); " +
+            "MicroG support: Places headers changed in this app version ($rewritten of ${values.size} rewritten); " +
                 "place search may be refused",
         )
     }

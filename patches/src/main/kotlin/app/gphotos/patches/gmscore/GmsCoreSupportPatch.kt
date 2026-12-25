@@ -10,8 +10,8 @@ import app.loki.patches.universal.appGmsCoreSupportPatch
 
 @Suppress("unused")
 val gmsCoreSupportPatch = appGmsCoreSupportPatch(
-    name = "GmsCore support (Google Photos)",
-    description = "Google sign-in and backup work through MicroG-RE instead of Google Play services. MicroG-RE " +
+    name = "MicroG support (Google Photos)",
+    description = "Google sign-in and backup work through MicroG instead of Google Play services. MicroG " +
         "must be signed in to the same Google account.",
     compatibility = COMPATIBILITY_GPHOTOS,
     category = "Setup",

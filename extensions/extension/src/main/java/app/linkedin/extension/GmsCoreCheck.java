@@ -18,10 +18,10 @@ import android.os.Looper;
 import android.os.PowerManager;
 
 /**
- * With GmsCore support, checks once per start that microG RE is installed, recent enough, allowed to run in the
+ * With MicroG support, checks once per start that MicroG is installed, recent enough, allowed to run in the
  * background and running, and says what to do when it is not. Without it "Continue with Google" fails silently.
  * <p>
- * The package name, the gservices provider and the version codes are read from microG RE's own APK
+ * The package name, the gservices provider and the version codes are read from MicroG's own APK
  * (https://github.com/MorpheApp/MicroG-RE, release 8.0.0: app.morphe.android.gms, provider
  * app.morphe.android.gsf.gservices, version code 255070352). MicroG 7 and older has another package name and does
  * not update to 8.0, which is installed next to it instead.
@@ -30,7 +30,7 @@ final class GmsCoreCheck {
     private static final String GMS_CORE_PACKAGE = "app.morphe.android.gms";
     private static final String OLD_GMS_CORE_PACKAGE = "app.revanced.android.gms";
     private static final Uri GMS_CORE_PROVIDER = Uri.parse("content://app.morphe.android.gsf.gservices/prefix");
-    /** Oldest microG RE accepted; older builds are asked to update. 8.0.0 is 255070352. */
+    /** Oldest MicroG accepted; older builds are asked to update. 8.0.0 is 255070352. */
     private static final long MIN_VERSION_CODE = 255070352L;
     private static final String DOWNLOAD_URL = "https://github.com/MorpheApp/microg-RE/releases";
     private static final String DONT_KILL_MY_APP_URL = "https://dontkillmyapp.com/?app=MicroG";
@@ -55,21 +55,21 @@ final class GmsCoreCheck {
                 info = manager.getPackageInfo(GMS_CORE_PACKAGE, 0);
             } catch (PackageManager.NameNotFoundException e) {
                 if (isInstalled(manager, OLD_GMS_CORE_PACKAGE)) {
-                    Settings.debugLog("GmsCore check: only microG RE 7 or older is installed");
-                    Downloads.toast(activity, I18n.tr("This app needs microG RE 8.0 or newer, which installs next to "
+                    Settings.debugLog("GmsCore check: only MicroG 7 or older is installed");
+                    Downloads.toast(activity, I18n.tr("This app needs MicroG 8.0 or newer, which installs next to "
                             + "the old one and copies its accounts. Opening its download page."));
                     open(activity, DOWNLOAD_URL);
                     return;
                 }
-                Settings.debugLog("GmsCore check: microG RE is not installed");
-                Downloads.toast(activity, I18n.tr("microG RE is not installed. Opening its download page."));
+                Settings.debugLog("GmsCore check: MicroG is not installed");
+                Downloads.toast(activity, I18n.tr("MicroG is not installed. Opening its download page."));
                 open(activity, DOWNLOAD_URL);
                 return;
             }
             long version = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ? info.getLongVersionCode() : info.versionCode;
             if (version < MIN_VERSION_CODE) {
-                Settings.debugLog("GmsCore check: microG RE " + version + " is older than " + MIN_VERSION_CODE);
-                Downloads.toast(activity, I18n.tr("microG RE is too old. Opening its download page to update it."));
+                Settings.debugLog("GmsCore check: MicroG " + version + " is older than " + MIN_VERSION_CODE);
+                Downloads.toast(activity, I18n.tr("MicroG is too old. Opening its download page to update it."));
                 open(activity, DOWNLOAD_URL);
                 return;
             }
@@ -78,10 +78,10 @@ final class GmsCoreCheck {
             PowerManager power = (PowerManager) activity.getSystemService(Activity.POWER_SERVICE);
             if (!automotive && power != null && !power.isIgnoringBatteryOptimizations(GMS_CORE_PACKAGE)) {
                 if (!Settings.get(Settings.GMS_CORE_BATTERY_REMINDER, true)) {
-                    Settings.debugLog("GmsCore check: microG RE is under battery optimization, reminder turned off");
+                    Settings.debugLog("GmsCore check: MicroG is under battery optimization, reminder turned off");
                 } else {
-                    Settings.debugLog("GmsCore check: microG RE is under battery optimization");
-                    ask(activity, I18n.tr("microG RE is limited by battery optimization, so Google sign-in may fail. "
+                    Settings.debugLog("GmsCore check: MicroG is under battery optimization");
+                    ask(activity, I18n.tr("MicroG is limited by battery optimization, so Google sign-in may fail. "
                                     + "Allow it to run in the background."),
                             I18n.tr("Open settings"),
                             () -> activity.startActivity(
@@ -93,8 +93,8 @@ final class GmsCoreCheck {
 
             ContentProviderClient client = activity.getContentResolver().acquireContentProviderClient(GMS_CORE_PROVIDER);
             if (client == null) {
-                Settings.debugLog("GmsCore check: microG RE is not running");
-                ask(activity, I18n.tr("microG RE is not running in the background, so Google sign-in may fail. "
+                Settings.debugLog("GmsCore check: MicroG is not running");
+                ask(activity, I18n.tr("MicroG is not running in the background, so Google sign-in may fail. "
                                 + "Your phone may stop it; the website explains how to allow it."),
                         I18n.tr("Open website"), () -> open(activity, DONT_KILL_MY_APP_URL), null);
             } else {
@@ -108,7 +108,7 @@ final class GmsCoreCheck {
     /** {@code silence}, when given, adds a "Don't remind me" button that runs it. */
     private static void ask(Activity activity, String message, String action, Runnable onAction, Runnable silence) {
         AlertDialog.Builder builder = new AlertDialog.Builder(activity)
-                .setTitle("microG RE")
+                .setTitle("MicroG")
                 .setMessage(message)
                 .setPositiveButton(action, (d, which) -> onAction.run())
                 .setNegativeButton(I18n.tr("Not now"), null);

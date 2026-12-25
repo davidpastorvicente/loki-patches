@@ -16,7 +16,7 @@
 | 🚫 **No Pro upsells** | The "Get Pro" cards, banners and Pro rows, and the full-screen ad after adding an expense, are gone |
 | ⚫ **AMOLED black** | Real black in dark mode, with a switch in the Loki Patches menu |
 | 🛡️ **No analytics** | Firebase Analytics, Crashlytics and advertising-ID collection turned off |
-| 🔑 **Google sign-in** | Sign-in, Google Drive and notifications through MicroG-RE (optional patch) |
+| 🔑 **Google sign-in** | Sign-in, Google Drive and notifications through MicroG (optional patch) |
 
 ## How-to
 
@@ -31,8 +31,8 @@ mode; light mode stays as it is.
 
 ### Sign in with Google
 
-1. Install [MicroG-RE](https://github.com/MorpheApp/microg-RE) 8.0 or newer and sign in to your Google account in it.
-2. In Morphe Manager, tick **GmsCore support (Splitwise)** when you patch Splitwise.
+1. Install [MicroG](https://github.com/MorpheApp/MicroG-RE) 8.0 or newer and sign in to your Google account in it.
+2. In Morphe Manager, tick **MicroG support (Splitwise)** when you patch Splitwise.
 3. Use **Continue with Google** in Splitwise as usual.
 
 ## FAQ
@@ -41,7 +41,7 @@ mode; light mode stays as it is.
 The plain **APK** from APKMirror, version 26.11.1.
 
 **Can I keep using my existing account?**
-Yes. Sign in with your e-mail and password, or with Google through MicroG-RE.
+Yes. Sign in with your e-mail and password, or with Google through MicroG.
 
 ## Patches
 
@@ -50,7 +50,7 @@ Yes. Sign in with your e-mail and password, or with Google through MicroG-RE.
 |---|---|---|
 | **AMOLED black (Splitwise)** | Pure black instead of dark grey in dark mode; cards stay a shade lighter. Switch in Loki Patches > Appearance. |  |
 | **Enable premium features (Splitwise)** | Treats the account as Pro: unlimited expenses, search, charts, export, currency conversion, reminders, itemization and the other Pro features. |  |
-| **GmsCore support (Splitwise)** | Google sign-in, Drive and notifications work through MicroG-RE instead of Google Play services. MicroG-RE must be installed and signed in. |  |
+| **MicroG support (Splitwise)** | Google sign-in, Drive and notifications work through MicroG instead of Google Play services. MicroG must be installed and signed in. |  |
 | **Hide Pro ads and upsells** | Removes Splitwise's ads, the Pro upsells and cards, the Pro tour, the hiring promo and the rate-the-app prompt. |  |
 | **Material You (Splitwise)** | The dark theme takes the neutral colours of your wallpaper instead of its own greys. Switch in Loki Patches > Appearance. Android 12 and newer. |  |
 | **Remove analytics and crash reporting** | Turns off Firebase Analytics, Crashlytics and the advertising-ID collection the app declares in its manifest. |  |
