@@ -5,3 +5,7 @@
 # the Windows batch launchers need CRLF or cmd.exe misreads them.
 /gradlew  text eol=lf
 *.bat     text eol=crlf
+
+# This fork's patches-bundle.json points Morphe at the fork's releases (fork-release.yml); upstream
+# merges keep it. Needs `git config merge.ours.driver true` in the clone.
+patches-bundle.json merge=ours

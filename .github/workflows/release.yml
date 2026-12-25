@@ -46,6 +46,8 @@ jobs:
       # build runs through the wrapper. Only main releases, as configured in .releaserc.
       - name: Publish release
         id: release
+        # Forks publish their own releases (fork-release.yml).
+        if: github.repository == 'lokesh-sparrow/loki-patches'
         uses: cycjimmy/semantic-release-action@v6
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
