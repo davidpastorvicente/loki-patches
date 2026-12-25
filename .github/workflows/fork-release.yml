@@ -30,7 +30,8 @@ jobs:
 
       - name: Java 21
         uses: actions/setup-java@v6
-        with: { distribution: temurin, java-version: '21' }
+        # Cached, so Maven Central is not asked for every dependency again (it answered 429 once).
+        with: { distribution: temurin, java-version: '21', cache: gradle }
 
       - name: Audit every app in the bundle
         run: python3 tools/audit.py

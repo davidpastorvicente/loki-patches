@@ -30,19 +30,14 @@ if [ -n "$last" ] && [ -z "$(git log --format=%H "$last..HEAD" -- patches extens
     exit 0
 fi
 
-./gradlew :patches:buildAndroid -Pversion="$version" --no-daemon -q
+# Builds the bundle and writes patches-list.json, which the notes count patches from (not committed).
+rm -f patches/build/libs/*.mpp
+./gradlew generatePatchesList -Pversion="$version" -PbundleVersion="$version" --no-daemon -q
 mpp="patches/build/libs/patches-$version.mpp"
 [ -f "$mpp" ] || { echo "Missing $mpp" >&2; exit 1; }
 
-range="$since..HEAD"
-git rev-parse -q --verify "$since^{commit}" >/dev/null || range="HEAD"
-upstream=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --merged HEAD | grep -v -- "-$suffix\." || true)
-changes=$(git log --no-merges --invert-grep --grep='\[skip ci\]' --format='- %s' "$range" --not $upstream -- patches extensions | head -100)
-# Upstream releases merged since then.
-merged=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --merged HEAD --no-merged "$since" | grep -v -- "-$suffix\." | sort -V | tr '\n' ' ')
-[ -n "$merged" ] && changes=$(printf -- '- Merges upstream %s\n%s' "${merged% }" "$changes")
-notes=$(printf '## %s (%s)\n\nBased on upstream v%s.\n\n### Changes\n%s\n' \
-    "$version" "$(date -u +%F)" "$base" "${changes:-- Rebuilt from upstream v$base.}")
+# Same format as upstream's releases; commit subjects follow upstream's feat(app): / fix(app): form.
+notes=$(python3 .github/scripts/fork_release_notes.py "$repo" "$version" "$since" "$suffix")
 
 jq -n --arg created "$(date -u +%Y-%m-%dT%H:%M:%S)" --arg notes "$notes" --arg version "$version" \
     --arg url "https://github.com/$repo/releases/download/$tag/patches-$version.mpp" \
