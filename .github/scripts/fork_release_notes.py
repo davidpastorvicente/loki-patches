@@ -5,9 +5,12 @@ Only the fork's own commits count: upstream commits (reachable from upstream rel
 out, and each upstream release merged since the last fork release becomes an "Includes upstream" line.
 Commit subjects use the same conventional form as upstream (feat(google photos): ...).
 
-Usage: fork_release_notes.py <owner/repo> <version> <since tag> <suffix>
+Upstream releases have three numbers (v3.11.0), fork releases four (v3.11.0.1).
+
+Usage: fork_release_notes.py <owner/repo> <version> <since tag>
 """
 
+import re
 import subprocess
 import sys
 
@@ -19,9 +22,8 @@ def git(*args):
 
 
 def main(argv):
-    slug, version, since, suffix = argv[1:5]
-    tags = git("tag", "--list", "v[0-9]*.[0-9]*.[0-9]*", "--merged", "HEAD").split()
-    upstream = [t for t in tags if f"-{suffix}." not in t]
+    slug, version, since = argv[1:4]
+    upstream = [t for t in git("tag", "--list", "--merged", "HEAD").split() if re.fullmatch(r"v\d+\.\d+\.\d+", t)]
     merged = sorted((t for t in upstream if t in git("tag", "--merged", "HEAD", "--no-merged", since).split()),
                     key=lambda t: [int(x) for x in t[1:].split(".")])
 

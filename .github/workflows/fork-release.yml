@@ -1,4 +1,4 @@
-# Releases of this fork (davidpastorvicente/loki-patches), tagged v<upstream version>-dpv.<n>.
+# Releases of this fork (davidpastorvicente/loki-patches), tagged v<upstream version>.<n> (v3.11.0.1).
 # The upstream semantic-release job in release.yml only publishes in lokesh-sparrow/loki-patches.
 
 name: Fork release

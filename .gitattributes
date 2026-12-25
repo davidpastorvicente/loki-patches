@@ -9,3 +9,7 @@
 # This fork's patches-bundle.json points Morphe at the fork's releases (fork-release.yml); upstream
 # merges keep it. Needs `git config merge.ours.driver true` in the clone.
 patches-bundle.json merge=ours
+
+# Both sides add entries at the top; fork_changelog.py puts them back in version order on the next
+# fork release.
+CHANGELOG.md merge=union
