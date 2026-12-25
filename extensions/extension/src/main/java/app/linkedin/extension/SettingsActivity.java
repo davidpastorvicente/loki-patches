@@ -751,7 +751,65 @@ public class SettingsActivity extends Activity {
         root.addView(top);
         restartBanner = buildRestartBanner();
         root.addView(restartBanner);
+        root.addView(buildJumpButtons());
+        scroll.getViewTreeObserver().addOnScrollChangedListener(this::updateJumpButtons);
+        content.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> content.post(this::updateJumpButtons));
         return root;
+    }
+
+    private LinearLayout jumpButtons;
+    private ImageButton jumpUp, jumpDown;
+
+    /** Top and bottom shortcuts for a long Moving to free storage list, whose buttons sit below every item. */
+    private View buildJumpButtons() {
+        jumpButtons = column();
+        jumpUp = jumpButton(IconDrawable.ARROW_UP, "Go to top", () -> scroll.smoothScrollTo(0, 0));
+        jumpDown = jumpButton(IconDrawable.ARROW_DOWN, "Go to bottom", () -> scroll.smoothScrollTo(0, content.getHeight()));
+        jumpButtons.addView(jumpUp);
+        jumpButtons.addView(jumpDown);
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.END);
+        params.setMargins(0, 0, dp(16), dp(16));
+        jumpButtons.setLayoutParams(params);
+        updateJumpButtons();
+        return jumpButtons;
+    }
+
+    private ImageButton jumpButton(String path, String description, Runnable action) {
+        ImageButton button = new ImageButton(this);
+        button.setImageDrawable(new IconDrawable(path, ink));
+        GradientDrawable shape = rounded(surface, 24);
+        shape.setStroke(dp(1), divider);
+        button.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(divider), shape, null));
+        button.setElevation(dp(6));
+        button.setContentDescription(tr(description));
+        button.setPadding(dp(12), dp(12), dp(12), dp(12));
+        button.setOnClickListener(v -> action.run());
+        LinearLayout.LayoutParams params = square(48);
+        params.topMargin = dp(8);
+        button.setLayoutParams(params);
+        return button;
+    }
+
+    /**
+     * On a list more than a screen longer than the page, shows "go to top" unless already at the top and "go to bottom"
+     * unless already at the bottom, above the restart banner when that is up.
+     */
+    private void updateJumpButtons() {
+        if (jumpButtons == null) return;
+        int range = content.getHeight() - scroll.getHeight();
+        boolean show = FREE.equals(cardPage) && !searching && range > scroll.getHeight();
+        int y = scroll.getScrollY();
+        setVisible(jumpUp, show && y > dp(48));
+        setVisible(jumpDown, show && y < range - dp(48));
+        boolean banner = restartBanner.getVisibility() == View.VISIBLE;
+        jumpButtons.setTranslationY(banner ? -(restartBanner.getHeight() + dp(8)) : 0);
+    }
+
+    private static void setVisible(View view, boolean visible) {
+        int state = visible ? View.VISIBLE : View.GONE;
+        if (view.getVisibility() != state) view.setVisibility(state);
     }
 
     @Override
@@ -3030,6 +3088,7 @@ public class SettingsActivity extends Activity {
         restartBanner.setTranslationY(dp(24));
         restartBanner.setAlpha(0f);
         restartBanner.animate().alpha(1f).translationY(0f).setDuration(200).start();
+        restartBanner.post(this::updateJumpButtons);
     }
 
     // endregion

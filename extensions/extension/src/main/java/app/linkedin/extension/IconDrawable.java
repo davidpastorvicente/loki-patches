@@ -25,6 +25,8 @@ public final class IconDrawable extends Drawable {
 
     static final String ARROW_BACK = "M20,11H7.83l5.59,-5.59L12,4l-8,8 8,8 1.4"
             + "1,-1.41L7.83,13H20v-2z";
+    static final String ARROW_UP = "M4,12l1.41,1.41L11,7.83V20h2V7.83l5.58,5.59L20,12l-8,-8 -8,8z";
+    static final String ARROW_DOWN = "M20,12l-1.41,-1.41L13,16.17V4h-2v12.17l-5.58,-5.59L4,12l8,8 8,-8z";
     static final String SEARCH = "M15.5,14h-0.79l-0.28,-0.27C15.41,12.59 1"
             + "6,11.11 16,9.5 16,5.91 13.09,3 9.5,3S3,5"
             + ".91 3,9.5 5.91,16 9.5,16c1.61,0 3.09,-0."
