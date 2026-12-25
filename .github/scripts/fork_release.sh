@@ -34,10 +34,13 @@ if [ -n "$last" ] && [ -z "$(git log --format=%H "$last..HEAD" -- patches extens
 fi
 
 # Builds the bundle and writes patches-list.json, which the notes count patches from (not committed).
+# buildAndroid then adds classes.dex, without which Morphe Manager on Android cannot load any patch.
 rm -f patches/build/libs/*.mpp
 ./gradlew generatePatchesList -Pversion="$version" -PbundleVersion="$version" --no-daemon -q
+./gradlew :patches:buildAndroid -Pversion="$version" --no-daemon -q
 mpp="patches/build/libs/patches-$version.mpp"
 [ -f "$mpp" ] || { echo "Missing $mpp" >&2; exit 1; }
+unzip -l "$mpp" | grep -q ' classes\.dex$' || { echo "$mpp has no classes.dex" >&2; exit 1; }
 
 # Same format as upstream's releases; commit subjects follow upstream's feat(app): / fix(app): form.
 notes=$(python3 .github/scripts/fork_release_notes.py "$repo" "$version" "$since")
