@@ -1,3 +1,10 @@
+## 3.11.0.3 (2026-12-25)
+
+### Fixes
+- Rename GmsCore support to MicroG support, as in Morphe.
+
+**89 patches for 14 apps.** Full list in the [README](https://github.com/davidpastorvicente/loki-patches#apps).
+
 ## 3.11.0.2 (2026-12-25)
 
 ### Improvements
