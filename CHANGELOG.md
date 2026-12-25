@@ -1,3 +1,10 @@
+## 3.11.0.6 (2026-12-25)
+
+### New Features
+- **Google Photos:** Clearer help at the bottom of Moving to free storage.
+
+**89 patches for 14 apps.** Full list in the [README](https://github.com/davidpastorvicente/loki-patches#apps).
+
 ## 3.11.0.5 (2026-12-25)
 
 ### New Features
