@@ -1,3 +1,10 @@
+## 3.11.0.2 (2026-12-25)
+
+### Improvements
+- **Google Photos:** Move many small items at once in Make photos free.
+
+**89 patches for 14 apps.** Full list in the [README](https://github.com/davidpastorvicente/loki-patches#apps).
+
 ## 3.11.0.1 (2026-12-25)
 
 ### New Features
