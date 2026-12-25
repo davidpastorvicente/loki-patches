@@ -375,8 +375,8 @@ public final class PhotosFreeMove {
         }
     }
 
-    /** Clears finished and stopped rows. */
-    public static void clearFinished(Context context) {
+    /** Clears done and stopped rows, keeping the ones still moving. */
+    public static void clearAll(Context context) {
         synchronized (LOCK) {
             load(context);
             List<Job> keep = new ArrayList<>();

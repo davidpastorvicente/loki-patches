@@ -2640,7 +2640,7 @@ public class SettingsActivity extends Activity {
             addAcceptButtons(buttons, jobs);
         }
         List<TextView> clear = new ArrayList<>();
-        // With only one kind finished, Clear finished already does what Clear done would.
+        // With only one kind finished, Clear all already does what Clear done would.
         if (done > 0 && failed > 0) {
             clear.add(photosButton("Clear done", false, () -> {
                 app.loki.extension.PhotosFreeMove.clearDone(this);
@@ -2648,8 +2648,8 @@ public class SettingsActivity extends Activity {
             }));
         }
         if (done + failed > 0) {
-            clear.add(photosButton("Clear finished", false, () -> {
-                app.loki.extension.PhotosFreeMove.clearFinished(this);
+            clear.add(photosButton("Clear all", false, () -> {
+                app.loki.extension.PhotosFreeMove.clearAll(this);
                 refresh();
             }));
         }
@@ -2662,9 +2662,9 @@ public class SettingsActivity extends Activity {
         photosFooter("Empty Trash in Photos to get the space back. Retry stopped tries the stopped items again; Use "
                 + "Google's video, Accept length and Accept resolution retry the videos stopped on that check, accepting "
                 + "the file Google provides; Clear "
-                + "done removes only the done items from this list and keeps the stopped ones; Clear finished removes "
-                + "done and stopped items and deletes stopped items' leftover files in Loki free copies (nothing in "
-                + "Google Photos changes).", FREE,
+                + "done removes only the done items from this list and keeps the stopped ones; Clear all removes "
+                + "every done and stopped item (items still moving stay) and deletes stopped items' leftover files in "
+                + "Loki free copies (nothing in Google Photos changes).", FREE,
                 app.loki.extension.PhotosFreeMove.report(this));
         content.removeCallbacks(freeTick);
         if (running || open > 0) content.postDelayed(freeTick, 5000);
