@@ -31,7 +31,7 @@ clone, the app notices the new name and closes itself at start-up.
 
 ### Sign in with Google
 
-1. Install [MicroG-RE](https://github.com/MorpheApp/microg-RE) and sign in to your Google account in it.
+1. Install [MicroG-RE](https://github.com/MorpheApp/microg-RE) 8.0 or newer and sign in to your Google account in it.
 2. In Morphe Manager, tick **GmsCore support (Doc Scanner)** when you patch Doc Scanner.
 3. Use **Continue with Google** in Doc Scanner as usual.
 

@@ -31,7 +31,7 @@ mode; light mode stays as it is.
 
 ### Sign in with Google
 
-1. Install [MicroG-RE](https://github.com/MorpheApp/microg-RE) and sign in to your Google account in it.
+1. Install [MicroG-RE](https://github.com/MorpheApp/microg-RE) 8.0 or newer and sign in to your Google account in it.
 2. In Morphe Manager, tick **GmsCore support (Splitwise)** when you patch Splitwise.
 3. Use **Continue with Google** in Splitwise as usual.
 

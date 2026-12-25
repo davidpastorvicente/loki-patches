@@ -22,14 +22,16 @@ import android.os.PowerManager;
  * background and running, and says what to do when it is not. Without it "Continue with Google" fails silently.
  * <p>
  * The package name, the gservices provider and the version codes are read from microG RE's own APK
- * (https://github.com/MorpheApp/MicroG-RE, release 7.3.0: app.revanced.android.gms, provider
- * app.revanced.android.gsf.gservices, version code 255070304).
+ * (https://github.com/MorpheApp/MicroG-RE, release 8.0.0: app.morphe.android.gms, provider
+ * app.morphe.android.gsf.gservices, version code 255070352). MicroG 7 and older has another package name and does
+ * not update to 8.0, which is installed next to it instead.
  */
 final class GmsCoreCheck {
-    private static final String GMS_CORE_PACKAGE = "app.revanced.android.gms";
-    private static final Uri GMS_CORE_PROVIDER = Uri.parse("content://app.revanced.android.gsf.gservices/prefix");
-    /** Oldest microG RE accepted; older builds are asked to update. 7.3.0 is 255070304. */
-    private static final long MIN_VERSION_CODE = 255070104L;
+    private static final String GMS_CORE_PACKAGE = "app.morphe.android.gms";
+    private static final String OLD_GMS_CORE_PACKAGE = "app.revanced.android.gms";
+    private static final Uri GMS_CORE_PROVIDER = Uri.parse("content://app.morphe.android.gsf.gservices/prefix");
+    /** Oldest microG RE accepted; older builds are asked to update. 8.0.0 is 255070352. */
+    private static final long MIN_VERSION_CODE = 255070352L;
     private static final String DOWNLOAD_URL = "https://github.com/MorpheApp/microg-RE/releases";
     private static final String DONT_KILL_MY_APP_URL = "https://dontkillmyapp.com/?app=MicroG";
 
@@ -52,6 +54,13 @@ final class GmsCoreCheck {
             try {
                 info = manager.getPackageInfo(GMS_CORE_PACKAGE, 0);
             } catch (PackageManager.NameNotFoundException e) {
+                if (isInstalled(manager, OLD_GMS_CORE_PACKAGE)) {
+                    Settings.debugLog("GmsCore check: only microG RE 7 or older is installed");
+                    Downloads.toast(activity, I18n.tr("This app needs microG RE 8.0 or newer, which installs next to "
+                            + "the old one and copies its accounts. Opening its download page."));
+                    open(activity, DOWNLOAD_URL);
+                    return;
+                }
                 Settings.debugLog("GmsCore check: microG RE is not installed");
                 Downloads.toast(activity, I18n.tr("microG RE is not installed. Opening its download page."));
                 open(activity, DOWNLOAD_URL);
@@ -106,6 +115,15 @@ final class GmsCoreCheck {
         if (silence != null) builder.setNeutralButton(I18n.tr("Don't remind me"), (d, which) -> silence.run());
         AlertDialog dialog = builder.show();
         SettingsActivity.tintButtons(dialog, activity);
+    }
+
+    private static boolean isInstalled(PackageManager manager, String packageName) {
+        try {
+            manager.getPackageInfo(packageName, 0);
+            return true;
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        }
     }
 
     private static void open(Activity activity, String url) {

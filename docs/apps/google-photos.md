@@ -61,7 +61,7 @@ Loki starts each upload as soon as Photos indexes its local copy. While waiting 
 ## Questions
 
 **Do I need MicroG-RE?**
-Yes. Install MicroG-RE and sign in to the same Google account before opening the patched Photos.
+Yes. Install MicroG-RE 8.0 or newer (`app.morphe.android.gms`) and sign in to the same Google account before opening the patched Photos. MicroG-RE 7 and older is not used; 8.0 installs next to it and copies its accounts.
 
 **Is the photo file changed?**
 No. The camera still writes your real phone model into each photo's EXIF data; only the upload handshake reports a Pixel XL.

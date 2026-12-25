@@ -41,7 +41,7 @@ Open it from the **Me** panel (tap your profile photo), or long press the Linked
 
 ### Sign in with Google
 
-1. Install [MicroG-RE](https://github.com/MorpheApp/microg-RE) and sign in to your Google account in it.
+1. Install [MicroG-RE](https://github.com/MorpheApp/microg-RE) 8.0 or newer and sign in to your Google account in it.
 2. In Morphe Manager, tick **GmsCore support (LinkedIn)** when you patch LinkedIn.
 3. Use **Continue with Google** in LinkedIn as usual.
 

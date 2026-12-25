@@ -130,7 +130,8 @@ Use the entry inside the app (see [Apps](#apps)), or turn on **General → Show 
 
 **I can't sign in with Google.**
 Google checks the app's signature. Tick the app's **GmsCore support** patch and install
-[MicroG-RE](https://github.com/MorpheApp/microg-RE), signed in to your Google account.
+[MicroG-RE](https://github.com/MorpheApp/microg-RE) 8.0 or newer, signed in to your Google account. MicroG-RE 7
+and older is not used any more; 8.0 installs next to it and copies its accounts.
 
 **The patched app was replaced by a Play Store update.**
 Turn off auto-update for that app in the Play Store, then patch it again.

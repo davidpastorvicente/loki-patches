@@ -30,7 +30,7 @@ Loki Patches → **Calls** → **Hide after-call screen**. It applies from the n
 
 ### Sign in with Google and back up to Drive
 
-1. Install [MicroG-RE](https://github.com/MorpheApp/microg-RE) and sign in to your Google account in it.
+1. Install [MicroG-RE](https://github.com/MorpheApp/microg-RE) 8.0 or newer and sign in to your Google account in it.
 2. In Morphe Manager, tick **GmsCore support (Truecaller)** when you patch Truecaller.
 3. Use **Continue with Google** in Truecaller as usual.
 4. Turn on backup in Truecaller's settings; it is saved to your Google Drive through MicroG-RE.

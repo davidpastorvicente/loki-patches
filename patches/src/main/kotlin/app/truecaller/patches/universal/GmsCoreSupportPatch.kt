@@ -30,8 +30,11 @@ import com.android.tools.smali.dexlib2.iface.reference.StringReference
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import org.w3c.dom.Element
 
-/** Vendor id GmsCore uses where the app would otherwise name "com.google". */
-private const val GMS_CORE_VENDOR = "app.revanced"
+/**
+ * Vendor id GmsCore uses where the app would otherwise name "com.google". MicroG 8.0 and later use "app.morphe";
+ * MicroG 7 and older ("app.revanced") is installed next to it, and MicroG 8.0 copies its accounts.
+ */
+private const val GMS_CORE_VENDOR = "app.morphe"
 
 private const val GMS_CORE_PACKAGE = "$GMS_CORE_VENDOR.android.gms"
 
@@ -550,7 +553,8 @@ private val gmsCoreSupportResourcePatch = resourcePatch {
             // GmsCore reads these to know which package and certificate it should present to Google.
             metaData("$GMS_CORE_PACKAGE.SPOOFED_PACKAGE_NAME", OriginalApp.packageName)
             metaData("$GMS_CORE_PACKAGE.SPOOFED_PACKAGE_SIGNATURE", signature)
-            metaData("$GMS_CORE_VENDOR.MICROG_PACKAGE_NAME", GMS_CORE_PACKAGE)
+            // MicroG 8.0 reads this entry, under the old vendor name, to tell which apps still need the old MicroG.
+            metaData("app.revanced.MICROG_PACKAGE_NAME", GMS_CORE_PACKAGE)
             metaData("app.loki.menu.gmscore", "true")
 
             // Package visibility: without this entry Android 11+ hides GmsCore from the app.
