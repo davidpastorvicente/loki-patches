@@ -1804,6 +1804,20 @@ public class SettingsActivity extends Activity {
         return view;
     }
 
+    /** One help line: the button's name in bold, then what it does. */
+    private TextView photosHelpLine(String name, String text) {
+        android.text.SpannableStringBuilder line = new android.text.SpannableStringBuilder(tr(name));
+        line.setSpan(new android.text.style.StyleSpan(Typeface.BOLD), 0, line.length(),
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        line.setSpan(new android.text.style.ForegroundColorSpan(ink), 0, line.length(),
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        line.append(" ").append(tr(text));
+        TextView view = photosMuted("");
+        view.setText(line);
+        view.setPadding(0, dp(8), 0, 0);
+        return view;
+    }
+
     private View photosChip(String text, boolean on, Runnable tap) {
         TextView chip = label(text, 14, on ? background : ink, false);
         chip.setPadding(dp(12), dp(7), dp(12), dp(7));
@@ -2717,13 +2731,18 @@ public class SettingsActivity extends Activity {
             row.setPadding(dp(16), dp(10), dp(16), 0);
             content.addView(row);
         }
-        photosFooter("Empty Trash in Photos to get the space back. Retry stopped tries the stopped items again; Use "
-                + "Google's video, Accept length and Accept resolution retry the videos stopped on that check, accepting "
-                + "the file Google provides; Clear "
-                + "done removes only the done items from this list and keeps the stopped ones; Clear all removes "
-                + "every done and stopped item (items still moving stay) and deletes stopped items' leftover files in "
-                + "Loki free copies (nothing in Google Photos changes).", FREE,
-                app.loki.extension.PhotosFreeMove.report(this));
+        LinearLayout help = photosCard();
+        help.addView(photosTitle("Empty Trash in Photos to get the space back", null, 0, false));
+        help.addView(photosHelpLine("Pause", "stops the move until you tap Continue, also after Photos restarts."));
+        help.addView(photosHelpLine("Retry stopped", "tries the stopped items again."));
+        help.addView(photosHelpLine("Use Google's video, Accept length, Accept resolution",
+                "retry the videos stopped on that check, accepting the file Google provides."));
+        help.addView(photosHelpLine("Clear done", "removes the done items from this list and keeps the stopped ones."));
+        help.addView(photosHelpLine("Clear all", "removes every done and stopped item and deletes the stopped items' "
+                + "leftover files in Loki free copies. Items still moving stay."));
+        help.addView(photosMuted("Clearing only changes this list; nothing in Google Photos changes."));
+        content.addView(help);
+        photosFooter(null, FREE, app.loki.extension.PhotosFreeMove.report(this));
         content.removeCallbacks(freeTick);
         if (running || open > 0) content.postDelayed(freeTick, 5000);
     }
