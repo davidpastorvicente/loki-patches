@@ -1,3 +1,10 @@
+## 3.11.0.7 (2026-12-26)
+
+### Fixes
+- **Google Photos:** Name a HEIC saved as .jpg for its real format.
+
+**89 patches for 14 apps.** Full list in the [README](https://github.com/davidpastorvicente/loki-patches#apps).
+
 ## 3.11.0.6 (2026-12-25)
 
 ### New Features
