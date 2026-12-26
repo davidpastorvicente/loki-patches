@@ -1508,7 +1508,15 @@ public final class PhotosFreeMove {
      * upload as .webp.jpg. Name the copy for the format its bytes are in, the way a PNG Google only serves as JPEG is.
      */
     private static void matchExtensionToFormat(Job job, File file, String actualMime) throws IOException {
-        if (job.name == null || job.name.isEmpty() || actualMime == null || !actualMime.equals(sniffImageMime(file))) return;
+        if (job.name == null || job.name.isEmpty() || actualMime == null) return;
+        String heif = sniffHeifMime(file);
+        if (heif != null && actualMime.startsWith("image/he") && heifMime(job.name) == null) {
+            // A HEIC saved as .jpg: Android would append the real extension and the staged name would not match.
+            job.name = stillBaseName(job.name) + ("image/heic".equals(heif) ? ".heic" : ".heif");
+            job.mime = heif;
+            return;
+        }
+        if (!actualMime.equals(sniffImageMime(file))) return;
         int dot = job.name.lastIndexOf('.');
         String named = dot <= 0 ? null : android.webkit.MimeTypeMap.getSingleton()
                 .getMimeTypeFromExtension(job.name.substring(dot + 1).toLowerCase(Locale.ROOT));
@@ -1516,6 +1524,20 @@ public final class PhotosFreeMove {
         String extension = "image/jpeg".equals(actualMime) ? "jpg"
                 : android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(actualMime);
         if (extension != null) job.name = stillBaseName(job.name) + "." + extension;
+    }
+
+    /** HEIC or HEIF from the file-type box, which decoders report under one MIME type. */
+    private static String sniffHeifMime(File file) throws IOException {
+        byte[] head = new byte[12];
+        int read = 0;
+        try (InputStream in = new FileInputStream(file)) {
+            for (int n; read < head.length && (n = in.read(head, read, head.length - read)) > 0; ) read += n;
+        }
+        if (read < 12 || head[4] != 'f' || head[5] != 't' || head[6] != 'y' || head[7] != 'p') return null;
+        String brand = new String(head, 8, 4, java.nio.charset.StandardCharsets.ISO_8859_1);
+        if (brand.equals("heic") || brand.equals("heix") || brand.equals("hevc") || brand.equals("hevx")) return "image/heic";
+        if (brand.equals("heif") || brand.equals("mif1") || brand.equals("msf1")) return "image/heif";
+        return null;
     }
 
     /** The format from the file's signature, for the formats whose signature is unambiguous. */
